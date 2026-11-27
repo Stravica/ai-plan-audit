@@ -1,6 +1,6 @@
 {
   "name": "aiplanaudit",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "Audit local AI coding usage with receipts",
   "license": "MIT",
   "repository": {
