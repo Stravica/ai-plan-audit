@@ -1,0 +1,76 @@
+{
+  "header": "Synthetic fixture mirroring Codex CLI 0.166.0 token_count and rate_limits field relationships.",
+  "now": "2026-11-15T12:00:00.000Z",
+  "expected": {
+    "observations": 212,
+    "records": 204,
+    "pairs": {
+      "total": 208,
+      "usable": 9,
+      "reset": 12,
+      "noRise": 187
+    },
+    "windows": {
+      "0m": 2,
+      "5h": 4,
+      "7d": 206
+    },
+    "observationWeeks": 40,
+    "currentWeek": "2026-W46",
+    "completeWeeks": [
+      "2026-W43",
+      "2026-W44",
+      "2026-W45"
+    ]
+  },
+  "series": [
+    {
+      "accountId": "synthetic-account-a",
+      "scope": "gpt-model-a",
+      "windowLabel": "7d",
+      "windowMinutes": 10080,
+      "startAt": "2026-02-09T09:00:00.000Z",
+      "intervalMinutes": 2010,
+      "observationCount": 200,
+      "usablePairIndices": [20, 40, 60, 80, 100, 120, 185, 190, 195],
+      "resetPairIndices": [10, 30, 50, 70, 90, 110, 130, 145, 155, 165, 175, 198],
+      "missingRecordPairIndices": [25, 75, 125, 175]
+    },
+    {
+      "accountId": "synthetic-account-b",
+      "scope": "gpt-model-b",
+      "windowLabel": "7d",
+      "windowMinutes": 10080,
+      "startAt": "2026-03-02T09:00:00.000Z",
+      "intervalMinutes": 10080,
+      "observationCount": 6,
+      "usablePairIndices": [],
+      "resetPairIndices": [],
+      "missingRecordPairIndices": []
+    },
+    {
+      "accountId": "synthetic-account-b",
+      "scope": "gpt-model-b",
+      "windowLabel": "5h",
+      "windowMinutes": 300,
+      "startAt": "2026-06-01T09:00:00.000Z",
+      "intervalMinutes": 60,
+      "observationCount": 4,
+      "usablePairIndices": [],
+      "resetPairIndices": [],
+      "missingRecordPairIndices": []
+    },
+    {
+      "accountId": "synthetic-account-b",
+      "scope": "gpt-model-b",
+      "windowLabel": "0m",
+      "windowMinutes": 0,
+      "startAt": "2026-07-01T09:00:00.000Z",
+      "intervalMinutes": 60,
+      "observationCount": 2,
+      "usablePairIndices": [],
+      "resetPairIndices": [],
+      "missingRecordPairIndices": []
+    }
+  ]
+}

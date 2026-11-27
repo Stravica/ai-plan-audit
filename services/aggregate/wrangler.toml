@@ -1,0 +1,31 @@
+name = "aiplanaudit-aggregate"
+main = "src/index.js"
+compatibility_date = "2026-08-06"
+workers_dev = false
+logpush = false
+
+routes = [
+  { pattern = "aiplanaudit.app/api/v1/*", zone_name = "aiplanaudit.app" },
+  { pattern = "aiplanaudit.app/aggregate/daily.json", zone_name = "aiplanaudit.app" }
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aiplanaudit-aggregate"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[triggers]
+crons = ["0 3 * * *"]
+
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+[observability.traces]
+enabled = false
+
+[observability.issues]
+enabled = false

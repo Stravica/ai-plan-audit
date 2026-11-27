@@ -1,0 +1,49 @@
+name: Install matrix
+
+on:
+  pull_request:
+    paths:
+      - 'package.json'
+      - 'packages/*/package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/install-matrix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.platform.label }} node ${{ matrix.node }}
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - label: linux-x64
+            runner: ubuntu-latest
+          - label: linux-arm64
+            runner: ubuntu-24.04-arm
+          - label: macos-arm64
+            runner: macos-latest
+          - label: macos-x64
+            runner: macos-15-intel
+          - label: windows-x64
+            runner: windows-latest
+        node:
+          - '22.15.0'
+          - '22'
+          - '24'
+    env:
+      INSTALL_MATRIX_PLATFORM: ${{ matrix.platform.label }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: pnpm/action-setup@v4.2.0
+        with:
+          version: 10.32.1
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/install-matrix.mjs

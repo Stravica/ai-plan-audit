@@ -1,0 +1,10 @@
+{
+  "source": "Counts and sizes only, from the Mac step at c675882 (2026-11-18): one heavy user's homes and the store a fresh scan of them makes. Every value written by the generator is synthetic.",
+  "seed": 127,
+  "tolerancePercent": 10,
+  "store": { "sizeBytes": 1024450560 },
+  "claude": { "files": 4519, "records": 145719, "unknownEvents": 7092, "repeatedLinesPerRecord": 0.3333 },
+  "codex": { "files": 1119, "records": 21321, "unknownEvents": 0, "logsBytes": 6246400 },
+  "cursor": { "files": 12, "records": 7 },
+  "repeat": { "claudeRecords": 24, "claudeFiles": 3 }
+}

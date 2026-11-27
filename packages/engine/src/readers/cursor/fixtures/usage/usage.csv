@@ -1,0 +1,5 @@
+Date,User,PR Author,Repo,PR Number,Cloud Agent ID,Automation ID,Kind,Model,Max Mode,Input (w/ Cache Write),Input (w/o Cache Write),Cache Read,Output Tokens,Total Tokens,Cost
+"2026-11-10T09:20:30.000Z","user@example.com","","","","","","On-Demand","synthetic-model-a","Yes","120","8","400","50","578","0.24"
+"2026-11-10T09:19:30.000Z","user@example.com","","","","","","On-Demand","synthetic-model-b","No","60","4","200","25","289","0.12"
+"2026-11-10T09:18:30.000Z","user@example.com","","","","","","Included","synthetic-model-a","No","","","","","","Free"
+"2026-11-10T09:17:30.000Z","user@example.com","","","","","","On-Demand","synthetic-model-b","No","","","","","","Free"

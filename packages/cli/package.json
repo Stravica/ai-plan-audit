@@ -1,0 +1,34 @@
+{
+  "name": "aiplanaudit",
+  "version": "0.1.0-rc.1",
+  "description": "Audit local AI coding usage with receipts",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Stravica/ai-plan-audit.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://aiplanaudit.app",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "bin": {
+    "aiplanaudit": "bin/aiplanaudit.js"
+  },
+  "scripts": {
+    "prepack": "node scripts/copy-readme.mjs",
+    "postpack": "node scripts/copy-readme.mjs --remove"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "better-sqlite3": "12.4.1",
+    "env-paths": "2.2.1",
+    "is-wsl": "2.2.0",
+    "sql.js": "1.13.0"
+  }
+}

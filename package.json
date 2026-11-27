@@ -1,0 +1,36 @@
+{
+  "name": "ai-plan-audit-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node scripts/test.mjs",
+    "test:aggregate": "node --test services/aggregate/src/index.test.js",
+    "test:maintainer": "node scripts/build.mjs && node --test scripts/maintainer-check.test.mjs",
+    "maintainer:check": "node scripts/build.mjs && node scripts/maintainer-check.mjs",
+    "test:memory": "node scripts/test-export-memory.mjs",
+    "html:checks": "node scripts/html-checks.mjs",
+    "pack:smoke": "node scripts/pack-smoke.mjs",
+    "fixtures:four-weeks": "node scripts/build-four-week-fixture.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.1",
+    "@types/better-sqlite3": "7.6.13",
+    "@types/node": "22.15.3",
+    "@types/sql.js": "1.4.9",
+    "better-sqlite3": "12.4.1",
+    "env-paths": "2.2.1",
+    "esbuild": "0.25.12",
+    "eslint": "9.39.1",
+    "is-wsl": "2.2.0",
+    "sql.js": "1.13.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.46.2"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "until": "2026-10-30",
+  "claude": {
+    "weeklyTotalTokensPerPercent": {
+      "2026-W40": 10,
+      "2026-W41": 12,
+      "2026-W42": 14,
+      "2026-W43": 16,
+      "2026-W44": 24
+    },
+    "weeklyApiMicroUnitsPerPercent": {
+      "2026-W40": 30,
+      "2026-W41": 36,
+      "2026-W42": 42,
+      "2026-W43": 48,
+      "2026-W44": 96
+    },
+    "weeklyTokensPerPercentByKind": {
+      "2026-W40": { "input": 10, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 10 },
+      "2026-W41": { "input": 12, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 12 },
+      "2026-W42": { "input": 14, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 14 },
+      "2026-W43": { "input": 16, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 16 },
+      "2026-W44": { "input": 24, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 24 }
+    },
+    "fourWeekMedianTokensPerPercent": 13,
+    "trendPercent": 84.61538461538461,
+    "resetWeek": "2026-W42",
+    "driftFlagged": true,
+    "driftCause": "modelMix"
+  },
+  "codex": {
+    "weeklyTotalTokensPerPercent": {
+      "2026-W40": 5,
+      "2026-W41": 6,
+      "2026-W42": 7,
+      "2026-W43": 8,
+      "2026-W44": 9
+    },
+    "weeklyTokensPerPercentByKind": {
+      "2026-W40": { "input": 5, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 5 },
+      "2026-W41": { "input": 6, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 6 },
+      "2026-W42": { "input": 7, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 7 },
+      "2026-W43": { "input": 8, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 8 },
+      "2026-W44": { "input": 9, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 0, "total": 9 }
+    },
+    "weeklyApiMicroUnitsPerPercent": {
+      "2026-W40": 6,
+      "2026-W41": 8,
+      "2026-W42": 9,
+      "2026-W43": 10,
+      "2026-W44": 11
+    },
+    "fourWeekMedianTokensPerPercent": 6.5,
+    "trendPercent": 38.46153846153846,
+    "resetWeek": "2026-W42",
+    "driftFlagged": true,
+    "driftCause": "unexplained"
+  },
+  "quotaLatest": [
+    { "vendor": "claude", "windowLabel": "5h", "usedPercent": 60 },
+    { "vendor": "claude", "windowLabel": "7d", "usedPercent": 40, "resetSinceObserved": true },
+    { "vendor": "codex", "windowLabel": "5h", "usedPercent": 60 }
+  ],
+  "historyHasGap": true
+}

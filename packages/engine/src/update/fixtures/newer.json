@@ -1,0 +1,11 @@
+{
+  "schema": "aiplanaudit.release-feed.v1",
+  "version": "0.2.0",
+  "date": "2026-11-16",
+  "minNode": "22.15.0",
+  "notesUrl": "https://aiplanaudit.app/releases/0.2.0",
+  "adapters": {
+    "claude": "claude-3",
+    "codex": "codex-2"
+  }
+}

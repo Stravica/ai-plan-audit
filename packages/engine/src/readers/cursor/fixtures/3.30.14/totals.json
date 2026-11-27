@@ -1,0 +1,15 @@
+{
+  "files": 2,
+  "records": 7,
+  "inputTokens": 900,
+  "cacheReadTokens": 310,
+  "cacheWriteTokens": 25,
+  "outputTokens": 101,
+  "unknownEvents": 0,
+  "unparsedLines": 0,
+  "earliestLogDate": "2026-10-25",
+  "conversations": 4,
+  "conversationsWithoutTokens": 2,
+  "joinRate": 0.7142857142857143,
+  "equalityMatches": 1
+}

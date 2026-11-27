@@ -1,0 +1,992 @@
+{
+  "snapshotId": "p-0002",
+  "developmentPlaceholder": true,
+  "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "retrievedAt": "2026-11-14",
+  "currency": "USD",
+  "rows": [
+    {
+      "model": "claude-fable-5-2",
+      "displayName": "Claude Fable 5.2",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 8000000,
+        "cacheWrite5m": 10000000,
+        "cacheWrite1h": 16000000,
+        "cacheRead": 200000,
+        "output": 40000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-mythos-5-2",
+      "displayName": "Claude Mythos 5.2",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 8000000,
+        "cacheWrite5m": 10000000,
+        "cacheWrite1h": 16000000,
+        "cacheRead": 200000,
+        "output": 40000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-fable-5-1",
+      "displayName": "Claude Fable 5.1",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": 12500000,
+        "cacheWrite1h": 20000000,
+        "cacheRead": 250000,
+        "output": 50000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-mythos-5-1",
+      "displayName": "Claude Mythos 5.1",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": 12500000,
+        "cacheWrite1h": 20000000,
+        "cacheRead": 250000,
+        "output": 50000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-fable-5",
+      "displayName": "Claude Fable 5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": 12500000,
+        "cacheWrite1h": 20000000,
+        "cacheRead": 1000000,
+        "output": 50000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-mythos-5",
+      "displayName": "Claude Mythos 5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": 12500000,
+        "cacheWrite1h": 20000000,
+        "cacheRead": 1000000,
+        "output": 50000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-5-5",
+      "displayName": "Claude Opus 5.5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 4000000,
+        "cacheWrite5m": 5000000,
+        "cacheWrite1h": 8000000,
+        "cacheRead": 200000,
+        "output": 20000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-5",
+      "displayName": "Claude Opus 5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": 6250000,
+        "cacheWrite1h": 10000000,
+        "cacheRead": 500000,
+        "output": 25000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-4-8",
+      "displayName": "Claude Opus 4.8",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": 6250000,
+        "cacheWrite1h": 10000000,
+        "cacheRead": 500000,
+        "output": 25000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-4-7",
+      "displayName": "Claude Opus 4.7",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": 6250000,
+        "cacheWrite1h": 10000000,
+        "cacheRead": 500000,
+        "output": 25000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-4-6",
+      "displayName": "Claude Opus 4.6",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": 6250000,
+        "cacheWrite1h": 10000000,
+        "cacheRead": 500000,
+        "output": 25000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-4-5",
+      "displayName": "Claude Opus 4.5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": 6250000,
+        "cacheWrite1h": 10000000,
+        "cacheRead": 500000,
+        "output": 25000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-4-1",
+      "displayName": "Claude Opus 4.1",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 15000000,
+        "cacheWrite5m": 18750000,
+        "cacheWrite1h": 30000000,
+        "cacheRead": 1500000,
+        "output": 75000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-4",
+      "displayName": "Claude Opus 4",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 15000000,
+        "cacheWrite5m": 18750000,
+        "cacheWrite1h": 30000000,
+        "cacheRead": 1500000,
+        "output": 75000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "displayName": "Claude Sonnet 5.5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 2000000,
+        "cacheWrite5m": 2500000,
+        "cacheWrite1h": 4000000,
+        "cacheRead": 100000,
+        "output": 10000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-sonnet-5",
+      "displayName": "Claude Sonnet 5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 2000000,
+        "cacheWrite5m": 2500000,
+        "cacheWrite1h": 4000000,
+        "cacheRead": 200000,
+        "output": 10000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-sonnet-4-6",
+      "displayName": "Claude Sonnet 4.6",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 3000000,
+        "cacheWrite5m": 3750000,
+        "cacheWrite1h": 6000000,
+        "cacheRead": 300000,
+        "output": 15000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-sonnet-4-5",
+      "displayName": "Claude Sonnet 4.5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 3000000,
+        "cacheWrite5m": 3750000,
+        "cacheWrite1h": 6000000,
+        "cacheRead": 300000,
+        "output": 15000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-sonnet-4",
+      "displayName": "Claude Sonnet 4",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 3000000,
+        "cacheWrite5m": 3750000,
+        "cacheWrite1h": 6000000,
+        "cacheRead": 300000,
+        "output": 15000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "displayName": "Claude Haiku 5.5 (for prompts up to 100,000 tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 100000
+      },
+      "unitPrices": {
+        "input": 100000,
+        "cacheWrite5m": 125000,
+        "cacheWrite1h": 200000,
+        "cacheRead": 10000,
+        "output": 500000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "displayName": "Claude Haiku 5.5 (for prompts over 100,000 tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 100000
+      },
+      "unitPrices": {
+        "input": 500000,
+        "cacheWrite5m": 625000,
+        "cacheWrite1h": 1000000,
+        "cacheRead": 50000,
+        "output": 2500000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-haiku-4-5",
+      "displayName": "Claude Haiku 4.5",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 1000000,
+        "cacheWrite5m": 1250000,
+        "cacheWrite1h": 2000000,
+        "cacheRead": 100000,
+        "output": 5000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-fable-5-2",
+      "displayName": "Claude Fable 5.2",
+      "tier": "fast",
+      "condition": null,
+      "unitPrices": {
+        "input": 16000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": null,
+        "output": 80000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-mythos-5-2",
+      "displayName": "Claude Mythos 5.2",
+      "tier": "fast",
+      "condition": null,
+      "unitPrices": {
+        "input": 16000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": null,
+        "output": 80000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-5-5",
+      "displayName": "Claude Opus 5.5",
+      "tier": "fast",
+      "condition": null,
+      "unitPrices": {
+        "input": 8000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": null,
+        "output": 40000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-5",
+      "displayName": "Claude Opus 5 / Claude Opus 4.8",
+      "tier": "fast",
+      "condition": null,
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": null,
+        "output": 50000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "claude-opus-4-8",
+      "displayName": "Claude Opus 5 / Claude Opus 4.8",
+      "tier": "fast",
+      "condition": null,
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": null,
+        "output": 50000000
+      },
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "model": "gpt-6-astra",
+      "displayName": "gpt-6-astra (Standard, short context: at most 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 1000000,
+        "output": 50000000,
+        "cacheWrite30m": 12500000,
+        "cacheWrite12h": 25000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-6-astra",
+      "displayName": "gpt-6-astra (Standard, long context: over 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 20000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 2000000,
+        "output": 75000000,
+        "cacheWrite30m": 25000000,
+        "cacheWrite12h": 50000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-6-sol",
+      "displayName": "gpt-6-sol (Standard, short context: at most 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 2000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 200000,
+        "output": 10000000,
+        "cacheWrite30m": 2500000,
+        "cacheWrite12h": 5000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-6-sol",
+      "displayName": "gpt-6-sol (Standard, long context: over 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 4000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 400000,
+        "output": 15000000,
+        "cacheWrite30m": 5000000,
+        "cacheWrite12h": 10000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-sol",
+      "displayName": "gpt-5.6-sol (Standard, short context: at most 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 4000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 400000,
+        "output": 20000000,
+        "cacheWrite30m": 5000000,
+        "cacheWrite12h": 10000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-sol",
+      "displayName": "gpt-5.6-sol (Standard, long context: over 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 8000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 800000,
+        "output": 30000000,
+        "cacheWrite30m": 10000000,
+        "cacheWrite12h": 20000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-terra",
+      "displayName": "gpt-5.6-terra (Standard, short context: at most 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 2000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 200000,
+        "output": 12000000,
+        "cacheWrite30m": 2500000,
+        "cacheWrite12h": 5000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-terra",
+      "displayName": "gpt-5.6-terra (Standard, long context: over 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 4000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 400000,
+        "output": 18000000,
+        "cacheWrite30m": 5000000,
+        "cacheWrite12h": 10000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-luna",
+      "displayName": "gpt-5.6-luna (Standard, short context: at most 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 200000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 20000,
+        "output": 1200000,
+        "cacheWrite30m": 250000,
+        "cacheWrite12h": 500000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-luna",
+      "displayName": "gpt-5.6-luna (Standard, long context: over 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 400000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 40000,
+        "output": 1800000,
+        "cacheWrite30m": 500000,
+        "cacheWrite12h": 1000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.5",
+      "displayName": "gpt-5.5 (<272K context length) (Standard, short context: at most 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 500000,
+        "output": 30000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.5",
+      "displayName": "gpt-5.5 (<272K context length) (Standard, long context: over 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 10000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 1000000,
+        "output": 45000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.4",
+      "displayName": "gpt-5.4 (<272K context length) (Standard, short context: at most 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 2500000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 250000,
+        "output": 15000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.4",
+      "displayName": "gpt-5.4 (<272K context length) (Standard, long context: over 272K input tokens)",
+      "tier": "standard",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 500000,
+        "output": 22500000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.4-mini",
+      "displayName": "gpt-5.4-mini (Standard)",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 750000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 75000,
+        "output": 4500000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5",
+      "displayName": "gpt-5 (Standard)",
+      "tier": "standard",
+      "condition": null,
+      "unitPrices": {
+        "input": 1250000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 125000,
+        "output": 10000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-6-astra",
+      "displayName": "gpt-6-astra (Fast, short context: at most 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 20000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 2000000,
+        "output": 100000000,
+        "cacheWrite30m": 25000000,
+        "cacheWrite12h": 50000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-6-astra",
+      "displayName": "gpt-6-astra (Fast, long context: over 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 40000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 4000000,
+        "output": 150000000,
+        "cacheWrite30m": 50000000,
+        "cacheWrite12h": 100000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-6-sol",
+      "displayName": "gpt-6-sol (Fast, short context: at most 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 4000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 400000,
+        "output": 20000000,
+        "cacheWrite30m": 5000000,
+        "cacheWrite12h": 10000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-6-sol",
+      "displayName": "gpt-6-sol (Fast, long context: over 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 8000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 800000,
+        "output": 30000000,
+        "cacheWrite30m": 10000000,
+        "cacheWrite12h": 20000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-sol",
+      "displayName": "gpt-5.6-sol (Fast, short context: at most 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 8000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 800000,
+        "output": 40000000,
+        "cacheWrite30m": 10000000,
+        "cacheWrite12h": 20000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-sol",
+      "displayName": "gpt-5.6-sol (Fast, long context: over 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 16000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 1600000,
+        "output": 60000000,
+        "cacheWrite30m": 20000000,
+        "cacheWrite12h": 40000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-terra",
+      "displayName": "gpt-5.6-terra (Fast, short context: at most 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 4000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 400000,
+        "output": 24000000,
+        "cacheWrite30m": 5000000,
+        "cacheWrite12h": 10000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-terra",
+      "displayName": "gpt-5.6-terra (Fast, long context: over 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 8000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 800000,
+        "output": 36000000,
+        "cacheWrite30m": 10000000,
+        "cacheWrite12h": 20000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-luna",
+      "displayName": "gpt-5.6-luna (Fast, short context: at most 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 400000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 40000,
+        "output": 2400000,
+        "cacheWrite30m": 500000,
+        "cacheWrite12h": 1000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.6-luna",
+      "displayName": "gpt-5.6-luna (Fast, long context: over 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensOver": 272000
+      },
+      "unitPrices": {
+        "input": 800000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 80000,
+        "output": 3600000,
+        "cacheWrite30m": 1000000,
+        "cacheWrite12h": 2000000
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.5",
+      "displayName": "gpt-5.5 (<272K context length) (Fast, short context: at most 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 12500000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 1250000,
+        "output": 75000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.4",
+      "displayName": "gpt-5.4 (<272K context length) (Fast, short context: at most 272K input tokens)",
+      "tier": "fast",
+      "condition": {
+        "promptTokensAtMost": 272000
+      },
+      "unitPrices": {
+        "input": 5000000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 500000,
+        "output": 30000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5.4-mini",
+      "displayName": "gpt-5.4-mini (Fast)",
+      "tier": "fast",
+      "condition": null,
+      "unitPrices": {
+        "input": 1500000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 150000,
+        "output": 9000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    },
+    {
+      "model": "gpt-5",
+      "displayName": "gpt-5 (Fast)",
+      "tier": "fast",
+      "condition": null,
+      "unitPrices": {
+        "input": 2500000,
+        "cacheWrite5m": null,
+        "cacheWrite1h": null,
+        "cacheRead": 250000,
+        "output": 20000000,
+        "cacheWrite30m": null,
+        "cacheWrite12h": null
+      },
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    }
+  ],
+  "sources": [
+    {
+      "vendor": "claude",
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-11-13"
+    },
+    {
+      "vendor": "codex",
+      "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+      "retrievedAt": "2026-11-14"
+    }
+  ]
+}

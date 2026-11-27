@@ -1,0 +1,64 @@
+:root, :root[data-theme="light"] {
+  --sv-canvas: #F6F8FC;
+  --sv-surface: #FFFFFF;
+  --sv-raised: #EEF2F8;
+  --sv-ink: #111927;
+  --sv-muted: #536176;
+  --sv-border: #D8DFEA;
+  --sv-link: #2447EB;
+  --sv-hover: #1737C7;
+  
+  
+  
+  --sv-warning: #895000;
+  --sv-warningbg: #FFF3DC;
+  
+  --sv-focus: #2447EB;
+}
+:root[data-theme="dark"] {
+  --sv-canvas: #0B111B;
+  --sv-surface: #101925;
+  --sv-raised: #182334;
+  --sv-ink: #EDF2FA;
+  --sv-muted: #AAB7CA;
+  --sv-border: #2C3A4F;
+  --sv-link: #A3B5FF;
+  --sv-hover: #C0CDFF;
+  
+  
+  
+  --sv-warning: #F1CA7A;
+  --sv-warningbg: #322712;
+  
+  --sv-focus: #A3B5FF;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --sv-canvas: #0B111B;
+    --sv-surface: #101925;
+    --sv-raised: #182334;
+    --sv-ink: #EDF2FA;
+    --sv-muted: #AAB7CA;
+    --sv-border: #2C3A4F;
+    --sv-link: #A3B5FF;
+    --sv-hover: #C0CDFF;
+    
+    
+    
+    --sv-warning: #F1CA7A;
+    --sv-warningbg: #322712;
+    
+    --sv-focus: #A3B5FF;
+  }
+}
+
+:root {
+  --sv-font: Arial, Helvetica, sans-serif;
+  --sv-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --sv-space-1: .25rem; --sv-space-2: .5rem; --sv-space-3: .75rem;
+  --sv-space-4: 1rem; --sv-space-6: 1.5rem; --sv-space-8: 2rem;
+  --sv-space-12: 3rem; --sv-space-16: 4rem; 
+   --sv-sidebar: 17rem;
+  --sv-reading: 46.5rem;  --sv-column-gap: 3rem;
+  --sv-body-size: 1.125rem; --sv-body-leading: 1.65;
+}

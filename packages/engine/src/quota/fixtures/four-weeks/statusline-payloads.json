@@ -1,0 +1,12 @@
+[
+  {"capturedAt":"2026-09-28T09:00:00.000Z","payload":{"session_id":"SESSION_NEVER_STORE","session_name":"SESSION_NAME_NEVER_STORE","prompt_id":"PROMPT_NEVER_STORE","transcript_path":"TRANSCRIPT_NEVER_STORE","cwd":"CWD_NEVER_STORE","model":{"id":"MODEL_NEVER_STORE","display_name":"MODEL_DISPLAY_NEVER_STORE"},"workspace":{"current_dir":"CURRENT_DIR_NEVER_STORE","project_dir":"PROJECT_DIR_NEVER_STORE","added_dirs":["ADDED_DIR_NEVER_STORE"],"git_worktree":"GIT_WORKTREE_NEVER_STORE","repo":{"host":"REPO_HOST_NEVER_STORE","owner":"REPO_OWNER_NEVER_STORE","name":"REPO_NAME_NEVER_STORE"}},"cost":{"total_cost_usd":"COST_NEVER_STORE"},"pr":{"number":1234,"url":"PR_NEVER_STORE","review_state":"PR_STATE_NEVER_STORE"},"worktree":{"name":"WORKTREE_NAME_NEVER_STORE","path":"WORKTREE_PATH_NEVER_STORE","branch":"WORKTREE_BRANCH_NEVER_STORE","original_cwd":"WORKTREE_CWD_NEVER_STORE","original_branch":"WORKTREE_ORIGINAL_BRANCH_NEVER_STORE"},"agent":{"name":"AGENT_NEVER_STORE"},"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":4102444800},"seven_day":{"used_percentage":40,"resets_at":1},"spend_limit":{"used_percentage":30,"resets_at":4102444800,"used_usd":"USED_USD_NEVER_STORE","limit_usd":"LIMIT_USD_NEVER_STORE","period":"PERIOD_NEVER_STORE"}}}},
+  {"capturedAt":"2026-09-28T10:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":4102444800}}}},
+  {"capturedAt":"2026-10-05T09:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":4102444800}}}},
+  {"capturedAt":"2026-10-05T10:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":4102444800}}}},
+  {"capturedAt":"2026-10-12T09:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":4103049600}}}},
+  {"capturedAt":"2026-10-12T10:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":40,"resets_at":4103049600}}}},
+  {"capturedAt":"2026-10-19T09:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":40,"resets_at":4103049600}}}},
+  {"capturedAt":"2026-10-19T10:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":50,"resets_at":4103049600}}}},
+  {"capturedAt":"2026-10-26T09:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":50,"resets_at":4103049600}}}},
+  {"capturedAt":"2026-10-26T10:00:00.000Z","payload":{"rate_limits":{"five_hour":{"used_percentage":60,"resets_at":4103049600}}}}
+]

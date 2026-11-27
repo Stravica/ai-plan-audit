@@ -1,0 +1,68 @@
+{
+  "seed": 127,
+  "tolerancePercent": 10,
+  "file": { "sizeBytes": 966029312 },
+  "tables": {
+    "corrections": { "rows": 0 },
+    "cursors": { "rows": 4769, "textColumns": { "sourceFile": { "p50": 64, "p99": 64 }, "readerVersion": { "p50": 8, "p99": 8 } } },
+    "meta": { "rows": 5, "textColumns": { "key": { "p50": 9, "p99": 13 }, "value": { "p50": 24, "p99": 36 } } },
+    "quotaObservations": {
+      "rows": 20912,
+      "textColumns": {
+        "quotaObservationId": { "p50": 34, "p99": 34 }, "vendor": { "p50": 5, "p99": 5 },
+        "machineId": { "p50": 36, "p99": 36 }, "accountId": { "p50": 64, "p99": 64 },
+        "windowLabel": { "p50": 2, "p99": 2 }, "resetsAt": { "p50": 24, "p99": 24 },
+        "observedAt": { "p50": 24, "p99": 24 }, "scope": { "p50": 11, "p99": 11 },
+        "source": { "p50": 7, "p99": 7 }
+      }
+    },
+    "rawEvents": {
+      "rows": 1175804,
+      "textColumns": {
+        "vendor": { "p50": 6, "p99": 6 }, "sourceFile": { "p50": 64, "p99": 64 },
+        "sniffedVersion": { "p50": 7, "p99": 7 }, "readerVersion": { "p50": 8, "p99": 8 },
+        "eventKind": { "p50": 10, "p99": 37 }, "envelope": { "p50": 383, "p99": 1078 }
+      }
+    },
+    "receipts": {
+      "rows": 4,
+      "textColumns": {
+        "id": { "p50": 26, "p99": 26 }, "inputsHash": { "p50": 24, "p99": 24 },
+        "body": { "p50": 1177, "p99": 1220 }, "createdAt": { "p50": 24, "p99": 24 }
+      }
+    },
+    "records": {
+      "rows": 158575,
+      "textColumns": {
+        "id": { "p50": 66, "p99": 70 }, "vendor": { "p50": 6, "p99": 6 },
+        "machineId": { "p50": 36, "p99": 36 }, "accountId": { "p50": 64, "p99": 64 },
+        "sessionId": { "p50": 17, "p99": 36 }, "parentSessionId": { "p50": 36, "p99": 36 },
+        "projectKey": { "p50": 64, "p99": 64 }, "model": { "p50": 15, "p99": 17 },
+        "tier": { "p50": 8, "p99": 8 }, "at": { "p50": 24, "p99": 24 },
+        "localDay": { "p50": 10, "p99": 10 }, "readerVersion": { "p50": 8, "p99": 8 },
+        "sourceFile": { "p50": 64, "p99": 64 }
+      }
+    }
+  },
+  "providers": {
+    "claude": {
+      "records": 138055, "sessions": 2616, "projects": 42, "recordSourceFiles": 2625,
+      "rawEvents": 999336, "rawSourceFiles": 3698,
+      "envelope": { "p50": 328, "p99": 1079, "max": 1119 },
+      "recordsPerSession": { "p50": 35, "p99": 492 }
+    },
+    "codex": {
+      "records": 20520, "sessions": 1046, "projects": 435, "recordSourceFiles": 1046,
+      "rawEvents": 176468, "rawSourceFiles": 1070,
+      "envelope": { "p50": 434, "p99": 794, "max": 858 },
+      "recordsPerSession": { "p50": 17, "p99": 61 }
+    }
+  },
+  "projects": 476,
+  "observationWindowRecords": 157077,
+  "quotaWindows": {
+    "7d": { "rows": 20554, "minutes": 10080 },
+    "5h": { "rows": 356, "minutes": 300 },
+    "0m": { "rows": 2, "minutes": 0 }
+  }
+}

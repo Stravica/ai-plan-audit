@@ -1,0 +1,82 @@
+name: publish
+# Tag-driven publishing for the CLI package. One package, one publish route:
+#
+#   aiplanaudit-v<version>  ->  packages/cli  (`aiplanaudit`)
+#
+# The npm trusted-publisher (OIDC) binding is repository + workflow FILENAME
+# (this file): a rename breaks the binding until it is reconciled in the
+# package settings on npmjs.com. There is no token and no secret: the
+# `id-token: write` permission is what lets the publish authenticate.
+on:
+  push:
+    tags:
+      - 'aiplanaudit-v*'
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      # Runs first, on the runner's own Node, before anything is installed.
+      - name: Resolve version from tag
+        id: pkg
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          case "$TAG" in
+            aiplanaudit-v*) VERSION="${TAG#aiplanaudit-v}" ;;
+            *) echo "::error::Unrecognised release tag '$TAG', expected aiplanaudit-v*"; exit 1 ;;
+          esac
+          # Guard: the package.json version MUST equal the tag's version. A wrong
+          # tag, or a tag pushed without the matching version bump, can never
+          # publish.
+          PKG_VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          if [ "$PKG_VERSION" != "$VERSION" ]; then
+            echo "::error::Tag version '$VERSION' does not match packages/cli/package.json version '$PKG_VERSION'"; exit 1
+          fi
+          # Prerelease detection runs on VERSION (the post-prefix part), never the
+          # raw tag: the tag always contains a '-' inside its 'aiplanaudit-v' prefix.
+          # A '-' in the version (e.g. 0.2.0-rc.0) -> 'prerelease' dist-tag so a
+          # prerelease can never clobber 'latest'; a plain version -> 'latest'.
+          case "$VERSION" in
+            *-*) DIST="prerelease" ;;
+            *)   DIST="latest" ;;
+          esac
+          {
+            echo "version=$VERSION"
+            echo "dist=$DIST"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved aiplanaudit@$VERSION from packages/cli -> dist-tag '$DIST'"
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org/'
+      - uses: pnpm/action-setup@v4.2.0
+        with:
+          version: 10.32.1
+      # pnpm publish hands the packed tarball to `npm publish`, and npm trusted
+      # publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
+      - run: npm install --global npm@11.6.2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # The tests ci.yml's Ubuntu jobs run before a merge.
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:memory
+      - run: pnpm pack:smoke
+      # `--no-git-checks` because a tag build is a detached HEAD.
+      # No `--provenance` flag: npm refuses a provenance bundle from a private
+      # source repository, and under trusted publishing a public repository
+      # gets its provenance attached without the flag.
+      - name: Publish package
+        working-directory: packages/cli
+        run: |
+          if [ "${{ steps.pkg.outputs.dist }}" = "prerelease" ]; then
+            echo "Prerelease version (${{ steps.pkg.outputs.version }}) -> publishing under dist-tag 'prerelease'"
+            pnpm publish --access public --tag prerelease --no-git-checks
+          else
+            echo "Release version (${{ steps.pkg.outputs.version }}) -> publishing under default dist-tag 'latest'"
+            pnpm publish --access public --no-git-checks
+          fi

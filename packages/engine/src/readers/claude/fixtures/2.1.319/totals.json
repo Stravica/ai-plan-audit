@@ -1,0 +1,14 @@
+{
+  "records": 4,
+  "files": 1,
+  "unknownEvents": 1,
+  "unparsedLines": 1,
+  "tokens": {
+    "input": 31,
+    "output": 17,
+    "cacheRead": 21,
+    "cacheWrite5m": 5,
+    "cacheWrite1h": 3,
+    "reasoning": 4
+  }
+}

@@ -1,0 +1,40 @@
+name: Reader maintainer
+
+on:
+  workflow_dispatch:
+    inputs:
+      plantedBreak:
+        description: Synthetic fixture name to break inside this run
+        required: false
+        default: ''
+  # schedule disabled while the repository is private to avoid paid Actions minutes.
+  # schedule:
+  #   - cron: '17 5 * * *'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  readers:
+    name: latest vendor reader check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4.2.0
+        with:
+          version: 10.32.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install latest vendor CLIs in the runner scratch prefix
+        run: npm install --ignore-scripts --prefix "$RUNNER_TEMP/vendor-clis" @anthropic-ai/claude-code@latest @openai/codex@latest
+      - name: Check fixture baselines
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLANTED_BREAK: ${{ inputs.plantedBreak }}
+        run: node scripts/maintainer-check.mjs --claude-cli "$RUNNER_TEMP/vendor-clis/node_modules/.bin/claude" --codex-cli "$RUNNER_TEMP/vendor-clis/node_modules/.bin/codex" --plant-break "$PLANTED_BREAK"
