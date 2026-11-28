@@ -213,7 +213,7 @@ test('maintainer issue document defines the morning task contract and run estima
   assert.match(document, /estimated at 3 minutes on an Ubuntu runner/i);
   assert.match(document, /version commands only/i);
   assert.match(document, /does not sign in or make a model call/i);
-  assert.match(document, /morning task/i);
+  assert.match(document, /Issues list the vendor, reader version, vendor CLI version, fixture, unknown-event count, baseline and run link\./);
 });
 
 test('maintainer data-source and privacy disclosures exclude installed CLI user data', async () => {

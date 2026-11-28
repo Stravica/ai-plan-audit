@@ -457,3 +457,50 @@ test('cursor import receipt text names the event and usage file dates', () => {
     + 'Event dates: 2026-10-02T00:00:00.000Z to 2026-10-03T00:00:00.000Z\n'
     + 'Cursor usage file dates: 2026-10-02T00:00:00.000Z to 2026-10-03T00:00:00.000Z');
 });
+
+test('the default HTML report holds no machine id anywhere in the file; the full form, report --json and the machine count keep them', async () => {
+  await withTempFolder(async (root) => {
+    const fixture = await prepareCursorFixture(root);
+    const sourceStore = path.join(root, 'source-store');
+    const targetStore = path.join(root, 'target-store');
+    const exportFile = path.join(root, 'cursor-export.json');
+    const env = { ...fixture.env, TZ: 'UTC' };
+
+    assert.equal(runCli(['scan', '--vendor', 'cursor', '--store', sourceStore], env).status, 0);
+    const exported = runCli(['export', '--all', '--format', 'json', '--no-scan', '--store', sourceStore], env);
+    assert.equal(exported.status, 0, exported.stderr);
+    await writeFile(exportFile, exported.stdout);
+    const imported = runCli(['import', exportFile, '--store', targetStore], env);
+    assert.equal(imported.status, 0, imported.stderr);
+    assert.equal(runCli(['scan', '--vendor', 'cursor', '--store', targetStore], env).status, 0);
+    const source = await openStore({ storeOverride: sourceStore, readonly: true });
+    const importedMachineId = source.machineId;
+    await source.close();
+    const target = await openStore({ storeOverride: targetStore, readonly: true });
+    const localMachineId = target.machineId;
+    await target.close();
+    assert.notEqual(importedMachineId, localMachineId);
+
+    const json = runCli(['report', '--json', '--no-scan', '--store', targetStore], env);
+    assert.equal(json.status, 0, json.stderr);
+    const document = JSON.parse(json.stdout) as { coverage: { machineIds: string[]; localMachineId: string; cursorCoverage: { machineIds: string[] } } };
+    assert.equal(document.coverage.localMachineId, localMachineId, 'report --json keeps localMachineId');
+    assert.ok(document.coverage.machineIds.includes(importedMachineId), 'report --json keeps machineIds');
+    assert.deepEqual(document.coverage.cursorCoverage.machineIds, [importedMachineId, localMachineId].sort(), 'report --json keeps the Cursor coverage machineIds');
+    const table = runCli(['report', '--no-scan', '--store', targetStore], env);
+    assert.equal(table.status, 0, table.stderr);
+    const machineCount = /Cursor data held from \S+ across 2 machines/.exec(table.stdout)?.[0];
+    assert.ok(machineCount, `the coverage line counts both machines: ${table.stdout}`);
+
+    const full = runCli(['export', '--format', 'html', '--full-session-ids', '--no-scan', '--store', targetStore], env);
+    assert.equal(full.status, 0, full.stderr);
+    assert.ok(full.stdout.includes(localMachineId), 'the --full-session-ids form keeps the local machine id');
+    assert.ok(full.stdout.includes(importedMachineId), 'the --full-session-ids form keeps the imported machine id');
+
+    const html = runCli(['export', '--format', 'html', '--no-scan', '--store', targetStore], env);
+    assert.equal(html.status, 0, html.stderr);
+    assert.ok(html.stdout.includes(machineCount), 'the default form keeps the coverage line\'s machine count');
+    assert.equal(html.stdout.includes(localMachineId), false, 'the default HTML file holds the store\'s own machine id nowhere, embedded data included');
+    assert.equal(html.stdout.includes(importedMachineId), false, 'the default HTML file holds the imported record\'s machine id nowhere, embedded data included');
+  });
+});

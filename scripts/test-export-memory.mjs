@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const parameters = JSON.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'real-shape-store.json'), 'utf8'));
-const BASE_FOUR_WEEK_HTML_SHA256 = '165af8c804cd8ecbf08d4ec71d11364fdf4f6eb9d215c163379fe24bc525bfae';
+const BASE_FOUR_WEEK_HTML_SHA256 = '224a8f487adf3e7b9cb4377e749f43a05139b8fe3637f206d3d20392691aa302';
 // This is the UTC receipt. Measured report children name UTC so day grouping is independent of the parent zone.
 const BASE_FULL_REPORT_RECEIPT_ID = 'r-84669a19544e3f59c182569c';
 const started = process.hrtime.bigint();

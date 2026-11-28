@@ -1,6 +1,6 @@
 {
   "name": "aiplanaudit",
-  "version": "0.1.0-rc.2",
+  "version": "0.1.0-rc.3",
   "description": "Audit local AI coding usage with receipts",
   "license": "MIT",
   "repository": {
@@ -9,6 +9,18 @@
     "directory": "packages/cli"
   },
   "homepage": "https://aiplanaudit.app",
+  "keywords": [
+    "aiplanaudit",
+    "claude-code",
+    "codex",
+    "cursor",
+    "ai-usage",
+    "token-usage",
+    "api-equivalent-cost",
+    "quota",
+    "cli",
+    "local-first"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.15"

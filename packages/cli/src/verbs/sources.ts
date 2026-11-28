@@ -13,13 +13,15 @@ import { RELEASE_FEED_URL } from '../../../engine/src/update/index.js';
 export interface SourcesDocument {
   schema: 'aiplanaudit.sources.v1';
   locations: Awaited<ReturnType<typeof detectedLocations>>;
-  store: { path: string; status: 'found' | 'missing'; access: 'read-only' };
+  store: { path: string; status: 'found' | 'missing'; access: 'read-only; only stores from earlier test releases are upgraded first' };
   vendorVersions: Array<{ vendor: string; detected: string[]; readerVersion: string | null; status: 'available' | 'not yet'; coverage?: string[] }>;
   networkEndpoints: string[];
   networkSummary: 'prices --check makes a network request. Telemetry sending and update checks are off in this build';
   namedFiles: string[];
-  copiedNotQueried: string[];
+  copiedNotSaved: string[];
   cursorDatabaseCopy: string;
+  codexDatabaseCopy: string;
+  readNotKept: string[];
   neverRead: string[];
   statusline: { settingsFile: string; settingsAccess: 'install and remove only'; stdin: string; kept: string };
 }
@@ -33,13 +35,21 @@ export function sourceVersions(store: Awaited<ReturnType<typeof openStore>>): Ma
   return versions;
 }
 
-export const CURSOR_COPIED_NOT_QUERIED = [
+export const CURSOR_COPIED_NOT_SAVED = [
   'Cursor message text',
   'Cursor auth keys (cursorAuth/*)',
   'Cursor account email',
 ];
 
-export const CURSOR_DATABASE_COPY = "The whole Cursor state.vscdb is copied on this machine before queries run. The copy goes in the data folder's vendor-copies sub-folder. The copy is removed when the Cursor read ends. Failed removal is retried on the next run that makes a copy or writes the store.";
+export const CURSOR_DATABASE_COPY = "The whole Cursor state.vscdb is copied on this machine before queries run. The copy goes in the data folder's vendor-copies sub-folder. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and, on macOS and Linux, name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
+
+export const CODEX_DATABASE_COPY = "Where logs_2.sqlite exists, each Codex scan copies it whole with any -wal and -shm files. The copy goes in the data folder's vendor-copies sub-folder. The query returns only thread_id and service_tier from logs rows to fill in service tiers on usage records. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and, on macOS and Linux, name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
+
+export const READ_NOT_KEPT = [
+  'Claude Code prompt and reply text: transcript lines are parsed whole; only usage fields and related metadata are kept.',
+  'Codex prompt and reply text: rollout lines are parsed whole; only usage fields and related metadata are kept.',
+  'Cursor message text: queries parse whole composerData and user-turn rows, returning only conversation ids, times, model names and context token counts.',
+];
 
 export const CURSOR_USAGE_FILE_READ = [
   "cursor import reads each row's User cell from the usage CSV you name. It rejects files with more than one user. It keeps nothing from User cells",
@@ -67,7 +77,7 @@ export async function sourcesResult(storeOverride?: string): Promise<SourcesDocu
   return {
     schema: 'aiplanaudit.sources.v1',
     locations: await detectedLocations(),
-    store: { path: storeFile(storeOverride), status: exists ? 'found' : 'missing', access: 'read-only' },
+    store: { path: storeFile(storeOverride), status: exists ? 'found' : 'missing', access: 'read-only; only stores from earlier test releases are upgraded first' },
     vendorVersions: [
       { vendor: 'claude', detected: [...(versions.get('claude') ?? [])].sort(), readerVersion: CLAUDE_READER_VERSION, status: 'available' },
       { vendor: 'codex', detected: [...(versions.get('codex') ?? [])].sort(), readerVersion: CODEX_READER_VERSION, status: 'available' },
@@ -76,11 +86,13 @@ export async function sourcesResult(storeOverride?: string): Promise<SourcesDocu
     ],
     networkEndpoints: [PRICE_CHECK_URLS.litellm, PRICE_CHECK_URLS.modelsDev, TELEMETRY_ENDPOINT, RELEASE_FEED_URL],
     networkSummary: 'prices --check makes a network request. Telemetry sending and update checks are off in this build',
-    namedFiles: ['reconcile --ccusage reads only the ccusage daily JSON file named by the user',
+    namedFiles: ['reconcile --ccusage reads the named ccusage daily JSON file and scans vendor files first unless --no-scan is passed',
       'Update checks are off in this build, so update-check.json is not written', ...CURSOR_USAGE_FILE_READ],
-    copiedNotQueried: CURSOR_COPIED_NOT_QUERIED,
+    copiedNotSaved: CURSOR_COPIED_NOT_SAVED,
     cursorDatabaseCopy: CURSOR_DATABASE_COPY,
-    neverRead: ['prompt or response text', 'Codex auth.json, history.jsonl and config.toml', 'credentials and keychains',
+    codexDatabaseCopy: CODEX_DATABASE_COPY,
+    readNotKept: READ_NOT_KEPT,
+    neverRead: ['Codex auth.json, history.jsonl and config.toml', 'keychains',
       'browser cookies', "other apps' data"],
     statusline: { settingsFile: 'the user settings.json selected by CLAUDE_CONFIG_DIR or the home config folder',
       settingsAccess: 'install and remove only', stdin: 'statusline JSON supplied by Claude Code',
@@ -92,16 +104,19 @@ export function formatSources(result: SourcesDocument): string {
   return [
     'Local sources:',
     ...result.locations.map((row) => `  ${row.vendor} (${row.environment}, ${row.verification}): ${row.path} [${row.status}]`),
-    `Store (read-only): ${result.store.path} [${result.store.status}]`,
+    `Store (read-only; only stores from earlier test releases are upgraded first): ${result.store.path} [${result.store.status}]`,
     ...result.vendorVersions.map((vendor) => `${vendor.vendor}: ${vendor.status}${vendor.detected.length ? `, versions ${vendor.detected.join(', ')}` : ''}${vendor.coverage?.length ? `; ${vendor.coverage.join('; ')}` : ''}`),
     `Network endpoints: ${result.networkSummary}`,
     'Named files:',
     ...result.namedFiles.map((item) => `  ${item}`),
     `Statusline settings: ${result.statusline.settingsFile} (${result.statusline.settingsAccess})`,
-    `Statusline stdin: ${result.statusline.kept}`,
-    'Copied fields (never queried or saved to store.db):',
-    ...result.copiedNotQueried.map((item) => `  ${item}`),
+    `Kept from statusline input: ${result.statusline.kept}`,
+    'Copied fields (never saved to store.db):',
+    ...result.copiedNotSaved.map((item) => `  ${item}`),
     `Cursor database copy: ${result.cursorDatabaseCopy}`,
+    `Codex database copy: ${result.codexDatabaseCopy}`,
+    'Message text read but not kept:',
+    ...result.readNotKept.map((item) => `  ${item}`),
     `Never read: ${result.neverRead.join('; ')}`,
   ].join('\n');
 }

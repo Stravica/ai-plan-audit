@@ -41,6 +41,10 @@ test('README verb reference exactly matches the registry', async () => {
   assert.equal(actual, renderReadmeReference());
 });
 
+test('the scan reference names the record writers in one exact sentence', () => {
+  assert.ok(findVerb('scan')?.notes.includes('The report, quota, rate, drift, prices and reconcile commands scan vendor files first unless --no-scan is passed. Scan and import write records using the same lock; update writes records from stored data without reading vendor files.'), 'the scan notes hold the record-writers sentence word for word');
+});
+
 test('statusline install manual explains safe config folder symlinks', () => {
   const verb = findVerb('statusline install');
   assert.ok(verb);

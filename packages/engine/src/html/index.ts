@@ -248,7 +248,7 @@ export function resolveFullSessionIds(choice?: boolean): boolean {
   return choice ?? !HTML_SHARE_SAFE_BY_DEFAULT;
 }
 
-const shareSafeHoldsLine = 'This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, a subagent tree, coverage and a receipt id. Quota windows include percentages and reset times. Embedded report data includes machine ids in Cursor coverage. Session ids, prompts, paths and project names are not included.';
+const shareSafeHoldsLine = 'This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, a subagent tree, coverage and a receipt id. Quota windows include percentages and reset times. The embedded report data contains no machine ids. Session ids, prompts, paths and project names are not included.';
 const fullIdsHoldsLine = 'This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, a subagent tree, coverage and a receipt id. Quota windows include percentages and reset times. Session ids and parent session ids appear only in embedded report data, which also includes machine ids. Prompts, paths and project names are not included.';
 const noRateYetLine = 'no rate for the selected week';
 
@@ -445,10 +445,13 @@ function prepareHtmlReport(store: Store, options: RateOptions, now: Date, fullSe
   const period = first && last ? `<span class="mono">${first}</span> to <span class="mono">${last}</span> <span class="muted">UTC</span>` : '<span class="muted">No recorded activity</span>';
   const total = totalMoney(document.rows);
   const coverage = coverageLine(document.coverage, document.rows.some(reportRowHasCursorCacheWrites));
+  // The default form holds no machine id anywhere: not at the top of the coverage, nor in its Cursor coverage.
   const embeddedDocument = fullSessionIds ? document : {
     ...document,
     coverage: Object.fromEntries(Object.entries(document.coverage)
-      .filter(([field]) => field !== 'machineIds' && field !== 'localMachineId')),
+      .filter(([field]) => field !== 'machineIds' && field !== 'localMachineId')
+      .map(([field, value]) => field === 'cursorCoverage' && value && typeof value === 'object'
+        ? [field, Object.fromEntries(Object.entries(value).filter(([inner]) => inner !== 'machineIds'))] : [field, value])),
   };
   const recordCount = folded.recordCount;
   const inputTokens = folded.inputTokens;

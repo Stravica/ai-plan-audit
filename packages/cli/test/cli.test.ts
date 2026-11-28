@@ -195,6 +195,7 @@ test('root help lists every current verb and writes nothing', async () => {
     for (const variable of ['AIPLANAUDIT_FORCE_WASM=1', 'CODEX_HOME']) assert.match(result.stdout, new RegExp(variable));
     assert.match(result.stdout, /AIPLANAUDIT_TELEMETRY=off +any telemetry command run with it set saves the off choice\n/);
     assert.match(result.stdout, /DO_NOT_TRACK=1 +any telemetry command run with it set saves the off choice\n/);
+    assert.ok(result.stdout.includes("  AIPLANAUDIT_TEST_COPY_FAILURE=ENOSPC  make a copy fail as if the disk were full, for tests\n"), result.stdout);
     await assert.rejects(access(home));
   });
 });
@@ -261,7 +262,7 @@ test('sources is read-only and lists the opt-in price cross-check endpoints', as
       'https://aiplanaudit.app/api/v1/aggregate',
       'https://aiplanaudit.app/releases.json',
     ]);
-    assert.ok(document.neverRead.includes('prompt or response text'));
+    assert.deepEqual(document.neverRead, ['Codex auth.json, history.jsonl and config.toml', 'keychains', 'browser cookies', "other apps' data"]);
     await assert.rejects(access(home));
   });
 });

@@ -8,7 +8,7 @@ import { sweepVendorCopies } from './copies.js';
 import { acquireStoreLock } from './lock.js';
 import { LATEST_SCHEMA_VERSION, migrate } from './migrations.js';
 
-export { COPY_FAILURE_TEST_VARIABLE, CopyFolderBlockedError, CopyFolderUnwritableError, CopySpaceError, DataFolderCopyError, VENDOR_COPIES_FOLDER, UNTIMED_RUN_LIMIT_MS, VENDOR_COPY_RUN_MARKER, sweepVendorCopies, vendorCopiesFolder, vendorCopyRunLive, vendorCopyRunMarkerText } from './copies.js';
+export { COPY_FAILURE_TEST_VARIABLE, CopyFolderBlockedError, CopyFolderUnwritableError, CopySpaceError, DataFolderCopyError, VENDOR_COPIES_FOLDER, UNTIMED_RUN_LIMIT_MS, VENDOR_COPY_RUN_MARKER, inspectVendorCopies, setVendorCopyNoticeListener, sweepVendorCopies, vendorCopiesFolder, vendorCopyRunLive, vendorCopyRunMarkerText } from './copies.js';
 export { LOCK_STALE_MS, LOCK_WAIT_MS, acquireStoreLock, inspectLockState, type LockState } from './lock.js';
 export { LATEST_SCHEMA_VERSION } from './migrations.js';
 export { WASM_STORE_MAX_BYTES, WasmStoreTooLargeError, WasmStoreWalError, type Database } from './database.js';

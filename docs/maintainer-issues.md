@@ -18,7 +18,7 @@ The body fields are:
 - Baseline: the count from that fixture's committed totals file.
 - Run: the GitHub Actions run URL.
 
-The estate morning task reads these exact fields. It groups open issues by vendor and fixture, compares the unknown count with the baseline, and links the run when preparing reader repair work. Runner paths, host names, people, accounts and process identifiers are never issue fields.
+Issues list the vendor, reader version, vendor CLI version, fixture, unknown-event count, baseline and run link. Runner paths, host names, people, accounts and process identifiers are never issue fields.
 
 ## Capture and runtime
 

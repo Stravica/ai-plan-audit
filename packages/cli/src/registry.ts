@@ -51,6 +51,7 @@ export const globalFlags: FlagDefinition[] = [json, quiet, store, help, version]
 export const environmentDefinitions = [
   { name: 'AIPLANAUDIT_HOME', description: 'use this folder for the local store and CLI files' },
   { name: 'AIPLANAUDIT_FORCE_WASM=1', description: 'force the bundled WASM SQLite fallback' },
+  { name: 'AIPLANAUDIT_TEST_COPY_FAILURE=ENOSPC', description: '  make a copy fail as if the disk were full, for tests' },
   { name: 'AIPLANAUDIT_TELEMETRY=off', description: 'any telemetry command run with it set saves the off choice' },
   { name: 'DO_NOT_TRACK=1', description: 'any telemetry command run with it set saves the off choice' },
   { name: 'CLAUDE_CONFIG_DIR', description: 'replace default Claude homes, split by the OS path delimiter' },
@@ -98,7 +99,7 @@ export const verbRegistry: VerbDefinition[] = [
       `Claude Code and Codex are read incrementally. ${CURSOR_BEST_EFFORT_SENTENCE}.`,
       'CLAUDE_CONFIG_DIR entries are split with the operating system path delimiter and replace default reads for that run.',
       'CODEX_HOME uses the same split and replacement rule for Codex homes.',
-      'Scan is the only command that reads vendor files; scan and import are the only record writers and use the same lock.',
+      'The report, quota, rate, drift, prices and reconcile commands scan vendor files first unless --no-scan is passed. Scan and import write records using the same lock; update writes records from stored data without reading vendor files.',
       'A scan writes its records, raw envelopes, cursors and quota observations in one transaction.',
     ],
     examples: ['aiplanaudit scan', 'aiplanaudit scan --vendor claude --json'],

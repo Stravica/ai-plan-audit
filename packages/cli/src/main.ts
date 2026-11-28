@@ -22,11 +22,28 @@ import { formatReconcileCsv, formatReconcileNdjson, formatReconcileTable, reconc
 import { formatTelemetry, telemetryCommand } from './verbs/telemetry.js';
 import { FEED_CHECK_ENABLED, maybeRunDailyUpdateCheck } from '../../engine/src/update/index.js';
 import { formatNewerVersionNotice, formatUpdate, updateResult } from './verbs/update.js';
-import { WasmStoreTooLargeError, WasmStoreWalError } from '../../engine/src/store/index.js';
+import { writeSync } from 'node:fs';
+import { setVendorCopyNoticeListener, WasmStoreTooLargeError, WasmStoreWalError } from '../../engine/src/store/index.js';
 import { maybeSendDailyTelemetry } from '../../engine/src/telemetry/index.js';
 
 const print = (value: string): void => { process.stdout.write(`${value}\n`); };
 const warn = (value: string): void => { process.stderr.write(`${value}\n`); };
+
+// The clean-up's notices, each said once per run on stderr and never through --quiet. Written synchronously, so a line from
+// the Ctrl-C or SIGTERM path is out before the signal ends the process.
+const listenForVendorCopyNotices = (): void => {
+  const said = new Set<string>();
+  setVendorCopyNoticeListener((notice) => {
+    if (said.has(notice.kind)) return;
+    said.add(notice.kind);
+    const line = notice.kind === 'copyLeftBehind'
+      ? `A database copy could not be removed from ${notice.folder}`
+      : notice.kind === 'copiesFolderUnopened'
+        ? `Cannot open ${notice.folder} (${notice.code}); database copies from earlier scans may remain in it`
+        : `Leftover copy folders: ${notice.count} in ${notice.folder}; possibly from a scan still running: ${notice.liveCount}${notice.unopenedRuns ? `; folders that could not be opened: ${notice.unopenedRuns.join(', ')}` : ''}`;
+    try { writeSync(2, `${line}\n`); } catch { /* stderr is gone */ }
+  });
+};
 
 const outputError = (error: unknown): Error => error instanceof Error ? error : new Error('stdout write failed');
 
@@ -84,6 +101,8 @@ export async function runCli(args: string[]): Promise<number> {
   const jsonRequested = args.includes('--json');
   try {
     const command = parseArgv(args);
+    // The statusline hook's output is the chained command's alone (CLI spec 1b), so it says nothing of the copies.
+    if (command.verb?.name !== 'statusline') listenForVendorCopyNotices(); else setVendorCopyNoticeListener(undefined);
     if (command.kind === 'rootHelp') { print(renderRootHelp()); return 0; }
     if (command.kind === 'bareVersion') { print(await packageVersion()); return 0; }
     if (command.kind === 'verbHelp' && command.verb) { print(renderVerbHelp(command.verb, command.store)); return 0; }

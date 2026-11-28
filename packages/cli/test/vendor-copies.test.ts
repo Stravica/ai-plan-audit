@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { installRecordPath, type StatuslineInstallRecord } from '../../engine/src/statusline/index.js';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
 import { prepareCursorFixture } from './cursor-fixture.js';
 
@@ -740,4 +741,477 @@ test('(B2) vendor-copies that is a link when a copy is needed: the link is not r
     assert.equal(readlinkSync(path.join(input.data, COPIES)), bait.folder);
     assert.deepEqual(baitNow(bait), baitBefore);
   });
+});
+
+// Round B: a copy folder that is left behind is said on stderr and in doctor. These tests match facts only (the copies
+// folder's path, the counts as numbers), never a whole sentence, so the final words can change without moving them.
+
+// Loaded into a CLI child: the removal of this process's own run folder fails with EACCES. With a ready file, the Cursor
+// copy also holds after its copy file is made, writing the ready file, until the child is signalled.
+function removalFaultPreload(ready?: string): string {
+  return `
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+const require = createRequire(import.meta.url);
+const fs = require('node:fs');
+const runName = /^(\\d+)-(\\d+|x)-[0-9a-f]{16}$/;
+const ownRun = (target) => typeof target === 'string' && runName.exec(path.basename(target))?.[1] === String(process.pid);
+const rmdirSync = fs.rmdirSync;
+fs.rmdirSync = function (target, ...rest) {
+  if (ownRun(target)) throw Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
+  return rmdirSync.call(this, target, ...rest);
+};
+const ready = ${JSON.stringify(ready ?? null)};
+if (ready) {
+  const createReadStream = fs.createReadStream;
+  fs.createReadStream = function (source, ...rest) {
+    if (typeof source === 'string' && path.basename(source) === 'state.vscdb') {
+      fs.writeFileSync(ready, 'ready');
+      setInterval(() => {}, 1000);
+      return new PassThrough();
+    }
+    return createReadStream.call(this, source, ...rest);
+  };
+}
+syncBuiltinESMExports();
+`;
+}
+
+// The stderr lines that name the data folder's copies folder.
+function linesNaming(stderr: string, folder: string): string[] {
+  return stderr.split(/\r?\n/).filter((line) => line.includes(folder));
+}
+
+// The numbers a line carries once the folder's own path is taken out of it.
+function numbersIn(line: string, folder: string): number[] {
+  return (line.split(folder).join(' ').match(/\d+/g) ?? []).map(Number);
+}
+
+async function quietLayout(root: string): Promise<Layout> {
+  const input = await layout(root);
+  await mkdir(input.data, { recursive: true });
+  await writeFile(path.join(input.data, '.first-run-notice'), 'shown\n');
+  await codexLogs(input.codexHome);
+  return input;
+}
+
+// Stdout as a later reader takes it: JSON, CSV or NDJSON parsed, so a change to stdout's shape fails here. Each store has its
+// own machine id, so ids are put to one placeholder before two stores' stdout is compared.
+function parsedStdout(args: string[], output: string): unknown {
+  const stdout = output.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<machine id>');
+  if (args.includes('--csv')) return stdout.split(/\r?\n/);
+  if (args.includes('--ndjson')) return stdout.split('\n').filter((line) => line.length > 0).map((line) => JSON.parse(line) as unknown);
+  const document = JSON.parse(stdout) as Record<string, unknown>;
+  for (const key of ['generatedAt', 'receiptId']) delete document[key];
+  const coverage = document.coverage as Record<string, unknown> | undefined;
+  if (coverage) delete coverage.localMachineId;
+  return document;
+}
+
+const formats = (vendor: string): string[][] => [
+  ['scan', '--vendor', vendor, '--json'],
+  ['scan', '--vendor', vendor, '--json', '--quiet'],
+  ['report', '--vendor', vendor, '--json'],
+  ['report', '--vendor', vendor, '--csv'],
+  ['report', '--vendor', vendor, '--ndjson', '--quiet'],
+];
+
+test('(L1) a copy whose own folder cannot be removed at the end of the read: one stderr line names the copies folder; stdout and the exit code are unchanged', async () => {
+  for (const vendor of ['cursor', 'codex']) {
+    for (const args of formats(vendor)) {
+      await withTempFolder(async (root) => {
+        const input = await quietLayout(path.join(root, 'faulted'));
+        const twin = await quietLayout(path.join(root, 'twin'));
+        const preload = path.join(root, 'remove-fault.mjs');
+        await writeFile(preload, removalFaultPreload());
+        const label = `${args.join(' ')}`;
+        const folder = path.join(input.data, COPIES);
+        const result = runCli(args, { ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` });
+        const clean = runCli(args, twin.env);
+        assert.equal(clean.status, 0, `${label} without the fault: ${clean.stderr}`);
+        assert.equal(readdirSync(folder).length, 1, `${label}: the run's own folder is left behind`);
+        assert.equal(linesNaming(result.stderr, folder).length, 1, `${label}: one stderr line names ${folder}: ${result.stderr}`);
+        assert.equal(linesNaming(result.stderr, folder)[0], `A database copy could not be removed from ${path.join(folder, readdirSync(folder)[0] as string)}`);
+        assert.equal(result.status, clean.status, `${label}: the exit code is unchanged`);
+        assert.equal(result.stdout.includes(COPIES), false, `${label}: nothing about the copy reaches stdout`);
+        assert.deepEqual(parsedStdout(args, result.stdout), parsedStdout(args, clean.stdout), `${label}: stdout parses as before`);
+      });
+    }
+  }
+});
+
+test('(L1) Ctrl-C or SIGTERM while the Cursor copy is held and its folder cannot be removed: one stderr line names the copies folder', posixOnly, async () => {
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(root);
+      const ready = path.join(root, 'ready');
+      const preload = path.join(root, 'remove-fault.mjs');
+      await writeFile(preload, removalFaultPreload(ready));
+      const folder = path.join(input.data, COPIES);
+      const child = track(spawn(process.execPath, [bin, 'scan', '--vendor', 'cursor', '--quiet'], {
+        env: { ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` }, stdio: ['ignore', 'pipe', 'pipe'] }));
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+      child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+      const closed = once(child, 'close');
+      await waitFor(() => existsSync(ready) ? true : undefined, child, 'the held copy');
+      child.kill(signal);
+      const [, endedBy] = await closed as [number | null, NodeJS.Signals | null];
+      assert.equal(readdirSync(folder).length, 1, `${signal}: the run's own folder is left behind`);
+      assert.equal(linesNaming(stderr, folder).length, 1, `${signal}: one stderr line names ${folder}: ${stderr}`);
+      assert.equal(stdout.includes(COPIES), false, `${signal}: nothing about the copy reaches stdout`);
+      assert.equal(endedBy, signal, `${signal}: the run still ends by the signal`);
+    });
+  }
+});
+
+interface Leftovers {
+  count: number;
+  live: number;
+  foreignFile: string;
+  restore(): Promise<void>;
+}
+
+// Run folders the clean-up leaves: one holding a file that is not the tool's own, one whose owner (this test process) is
+// alive, and on POSIX one whose folder mode stops its removal; plus one dead run folder the clean-up does remove.
+async function plantLeftovers(data: string, withMode: boolean): Promise<Leftovers> {
+  const parent = path.join(data, COPIES);
+  const deadPid = finishedPid();
+  const foreign = await plantMarkedRun(parent, `${deadPid}-x-00000000000000c1`);
+  const foreignFile = path.join(foreign, 'notes.txt');
+  await writeFile(foreignFile, 'mine');
+  await plantMarkedRun(parent, `${process.pid}-x-00000000000000c2`);
+  await plantMarkedRun(parent, `${deadPid}-x-00000000000000c4`);
+  let locked: string | undefined;
+  if (withMode) {
+    locked = await plantMarkedRun(parent, `${deadPid}-x-00000000000000c3`);
+    await chmod(locked, 0o500);
+  }
+  return { count: withMode ? 3 : 2, live: 1, foreignFile, async restore() { if (locked) await chmod(locked, 0o700); } };
+}
+
+const leftoverCommands = (): string[][] => [['scan', '--vendor', 'claude', '--json'], ...formats('cursor')];
+
+async function leftoverLineCase(withMode: boolean): Promise<void> {
+  for (const args of leftoverCommands()) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(path.join(root, 'left'));
+      const twin = await quietLayout(path.join(root, 'twin'));
+      const planted = await plantLeftovers(input.data, withMode);
+      const folder = path.join(input.data, COPIES);
+      const label = args.join(' ');
+      try {
+        const result = runCli(args, input.env);
+        const clean = runCli(args, twin.env);
+        assert.equal(clean.status, 0, `${label} without leftovers: ${clean.stderr}`);
+        assert.equal(readFileSync(planted.foreignFile, 'utf8'), 'mine', `${label}: the foreign file is untouched`);
+        assert.equal(readdirSync(folder).length, planted.count, `${label}: the leftovers stay and the dead run folder is removed`);
+        const lines = linesNaming(result.stderr, folder);
+        assert.equal(lines.length, 1, `${label}: one stderr line names ${folder}: ${result.stderr}`);
+        const numbers = numbersIn(lines[0] as string, folder);
+        assert.ok(numbers.includes(planted.count), `${label}: the line carries the count ${planted.count}: ${lines[0]}`);
+        assert.ok(numbers.includes(planted.live), `${label}: the line carries how many may be live, ${planted.live}: ${lines[0]}`);
+        assert.equal(lines[0], `Leftover copy folders: ${planted.count} in ${folder}; possibly from a scan still running: ${planted.live}`);
+        assert.equal(result.status, clean.status, `${label}: the exit code is unchanged`);
+        assert.equal(result.stdout.includes(COPIES), false, `${label}: nothing about the leftovers reaches stdout`);
+        assert.deepEqual(parsedStdout(args, result.stdout), parsedStdout(args, clean.stdout), `${label}: stdout parses as before`);
+      } finally {
+        await planted.restore();
+      }
+    });
+  }
+}
+
+test('(L2) leftover copy folders after the clean-up: one stderr line with their count, how many may be live, and the folder', async () => {
+  await leftoverLineCase(false);
+});
+
+test('(L2) a leftover copy folder whose mode stops its removal is counted in the same one line', posixOnly, async (context) => {
+  if (process.getuid?.() === 0) { context.skip('root removes from read-only folders'); return; }
+  await leftoverLineCase(true);
+});
+
+test('(L3) a run with nothing left in the copies folder prints no line about it', async () => {
+  for (const args of [['scan', '--vendor', 'claude', '--json'], ...formats('cursor'), ...formats('codex')]) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(root);
+      const result = runCli(args, input.env);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(linesNaming(result.stderr, path.join(input.data, COPIES)), [], args.join(' '));
+      assert.deepEqual(filesUnder(path.join(input.data, COPIES)), [], args.join(' '));
+    });
+  }
+});
+
+test('(L4) with leftover copy folders the statusline hook\'s stdout and exit code are exactly the chained command\'s', async () => {
+  await withTempFolder(async (root) => {
+    const input = await quietLayout(root);
+    const planted = await plantLeftovers(input.data, process.platform !== 'win32' && process.getuid?.() !== 0);
+    try {
+      const childScript = path.join(root, 'chain.mjs');
+      await writeFile(childScript, "let value='';for await(const chunk of process.stdin)value+=chunk;process.stdout.write('CHAIN:'+Buffer.byteLength(value));process.exit(7);\n");
+      const previousCommand = `"${process.execPath}" "${childScript}"`;
+      const record: StatuslineInstallRecord = { schema: 'aiplanaudit.statusline-install.v1', settingsPathHash: 'test', fileExisted: true,
+        previousStatusLine: '{}', installedStatusLine: '{}', afterHash: 'test', previousCommand, hookCommand: 'aiplanaudit statusline' };
+      await writeFile(installRecordPath(input.data), JSON.stringify(record));
+      const payload = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 10, resets_at: Math.floor(Date.now() / 1000) + 3600 } } });
+      const alone = spawnSync(previousCommand, { shell: true, encoding: 'utf8', input: payload });
+      assert.equal(alone.status, 7);
+      const result = spawnSync(process.execPath, [bin, 'statusline'], { encoding: 'utf8', input: payload, env: input.env });
+      assert.equal(result.stdout, alone.stdout, 'the hook\'s stdout is the chained command\'s, byte for byte');
+      assert.equal(result.status, alone.status, 'the hook\'s exit code is the chained command\'s');
+      assert.deepEqual(linesNaming(result.stderr, path.join(input.data, COPIES)), [], 'nothing on the hook\'s stderr is a copy line');
+      assert.equal(readFileSync(planted.foreignFile, 'utf8'), 'mine');
+    } finally {
+      await planted.restore();
+    }
+  });
+});
+
+interface DoctorJson {
+  findings: Array<{ kind: string; severity: string; count?: number }>;
+  leftoverCopies?: { folder: string; count: number; liveCount: number; folderError?: string; unopenedRuns?: string[] };
+}
+
+test('(L5) doctor shows one line for leftover copy folders (count, live count, folder) and a warn finding that --fail-on warn meets', async () => {
+  await withTempFolder(async (root) => {
+    const input = await quietLayout(root);
+    const planted = await plantLeftovers(input.data, false);
+    const folder = path.join(input.data, COPIES);
+    const text = runCli(['doctor'], input.env);
+    assert.equal(text.status, 0, text.stderr);
+    const lines = linesNaming(text.stdout, folder).filter((line) => !line.startsWith('Findings:'));
+    assert.equal(lines.length, 1, `one doctor line names ${folder}: ${text.stdout}`);
+    const numbers = numbersIn(lines[0] as string, folder);
+    assert.ok(numbers.includes(planted.count), `the doctor line carries the count ${planted.count}: ${lines[0]}`);
+    assert.ok(numbers.includes(planted.live), `the doctor line carries the live count ${planted.live}: ${lines[0]}`);
+    assert.equal(lines[0], `Leftover copy folders: ${planted.count}; possibly from a scan still running: ${planted.live}; folder: ${folder}`);
+    const json = runCli(['doctor', '--json'], input.env);
+    assert.equal(json.status, 0, json.stderr);
+    const document = JSON.parse(json.stdout) as DoctorJson;
+    assert.deepEqual(document.leftoverCopies, { folder, count: planted.count, liveCount: planted.live });
+    const finding = document.findings.find((entry) => entry.kind === 'leftoverCopies');
+    assert.equal(finding?.severity, 'warn', `a leftoverCopies finding at warn: ${json.stdout}`);
+    assert.equal(finding.count, planted.count);
+    assert.equal((finding as { detail?: string } | undefined)?.detail, 'Database copy folders remain in the vendor-copies sub-folder of the data folder');
+    const failOn = runCli(['doctor', '--fail-on', 'warn'], input.env);
+    assert.equal(failOn.status, 2, 'doctor --fail-on warn exits 2 with leftover copy folders');
+    assert.equal(readFileSync(planted.foreignFile, 'utf8'), 'mine', 'doctor removes nothing');
+  });
+});
+
+test('(L5) doctor with no leftover copy folder has no leftover finding', async () => {
+  await withTempFolder(async (root) => {
+    const input = await quietLayout(root);
+    const json = runCli(['doctor', '--json'], input.env);
+    assert.equal(json.status, 0, json.stderr);
+    const document = JSON.parse(json.stdout) as DoctorJson;
+    assert.equal(document.findings.some((entry) => entry.kind === 'leftoverCopies'), false, json.stdout);
+    assert.equal(document.leftoverCopies?.count, 0, `doctor --json carries leftoverCopies with count 0: ${json.stdout}`);
+    const failOn = runCli(['doctor', '--fail-on', 'warn'], input.env);
+    assert.equal(failOn.status, document.findings.some((entry) => entry.severity === 'warn' || entry.severity === 'error') ? 2 : 0);
+  });
+});
+
+// Round B fix loop: a copies folder or run folder the tool cannot open is said, never counted as 0. Like the tests above,
+// these match facts only (a folder's path, a run folder's name, a count as a number), never a sentence.
+
+// The planted folder must truly refuse in this process before a test leans on it (a root user opens a mode 000 folder).
+function assertRefuses(folder: string): void {
+  assert.throws(() => readdirSync(folder), (error: NodeJS.ErrnoException) => error.code === 'EACCES' || error.code === 'EPERM',
+    `${folder} must refuse to be listed for this test; a root user lists it`);
+}
+
+// The numbers a line carries once each given path or name is taken out of it, longest first.
+function numbersOutside(line: string, parts: string[]): number[] {
+  let rest = line;
+  for (const part of [...parts].sort((a, b) => b.length - a.length)) rest = rest.split(part).join(' ');
+  return (rest.match(/\d+/g) ?? []).map(Number);
+}
+
+async function shutCopiesFolder(data: string): Promise<{ folder: string; restore(): Promise<void> }> {
+  const folder = path.join(data, COPIES);
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  await chmod(folder, 0o000);
+  return { folder, async restore() { await chmod(folder, 0o700); } };
+}
+
+test('(F1a) an existing vendor-copies the tool cannot open: a run that writes the store without a copy says one stderr line naming it; stdout and the exit code are unchanged, also under --quiet', posixOnly, async () => {
+  for (const args of [['scan', '--vendor', 'claude', '--json'], ['scan', '--vendor', 'claude', '--json', '--quiet']]) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(path.join(root, 'shut'));
+      const twin = await quietLayout(path.join(root, 'twin'));
+      const shut = await shutCopiesFolder(input.data);
+      const label = args.join(' ');
+      try {
+        assertRefuses(shut.folder);
+        const result = runCli(args, input.env);
+        const clean = runCli(args, twin.env);
+        assert.equal(clean.status, 0, `${label} without the fixture: ${clean.stderr}`);
+        assert.equal(result.status, clean.status, `${label}: the exit code is unchanged: ${result.stderr}`);
+        assert.equal(result.stdout.includes(COPIES), false, `${label}: nothing about the folder reaches stdout`);
+        assert.deepEqual(parsedStdout(args, result.stdout), parsedStdout(args, clean.stdout), `${label}: stdout parses as before`);
+        assert.equal(linesNaming(result.stderr, shut.folder).length, 1, `${label}: one stderr line names ${shut.folder}: ${result.stderr}`);
+        assert.equal(linesNaming(result.stderr, shut.folder)[0], `Cannot open ${shut.folder} (EACCES); database copies from earlier scans may remain in it`);
+      } finally {
+        await shut.restore();
+      }
+    });
+  }
+});
+
+test('(F1b) doctor with an existing vendor-copies it cannot open: its own state, never a leftover count of 0 for it, and a warn finding', posixOnly, async () => {
+  await withTempFolder(async (root) => {
+    const input = await quietLayout(root);
+    const shut = await shutCopiesFolder(input.data);
+    try {
+      assertRefuses(shut.folder);
+      const text = runCli(['doctor'], input.env);
+      assert.equal(text.status, 0, text.stderr);
+      const lines = linesNaming(text.stdout, shut.folder).filter((line) => !line.startsWith('Findings:'));
+      assert.equal(lines.length, 1, `one doctor line names ${shut.folder}: ${text.stdout}`);
+      assert.equal(numbersIn(lines[0] as string, shut.folder).includes(0), false, `the doctor line for ${shut.folder} carries no count of 0: ${lines[0]}`);
+      const json = runCli(['doctor', '--json'], input.env);
+      assert.equal(json.status, 0, json.stderr);
+      const document = JSON.parse(json.stdout) as DoctorJson;
+      assert.equal(document.leftoverCopies?.folder, shut.folder);
+      assert.equal(typeof document.leftoverCopies?.folderError, 'string', `leftoverCopies.folderError carries the folder's own state: ${json.stdout}`);
+      assert.ok((document.leftoverCopies?.folderError as string).length > 0);
+      const finding = document.findings.find((entry) => entry.kind === 'copiesFolderUnopened');
+      assert.equal(finding?.severity, 'warn', `a copiesFolderUnopened finding at warn: ${json.stdout}`);
+      assert.equal((finding as { detail?: string } | undefined)?.detail, 'cannot open the vendor-copies sub-folder of the data folder; database copies may remain in it');
+      assert.equal(lines[0], `Leftover copy folders: count unknown; cannot open ${shut.folder} (EACCES)`);
+      const failOn = runCli(['doctor', '--fail-on', 'warn'], input.env);
+      assert.equal(failOn.status, 2, 'doctor --fail-on warn exits 2 with a copies folder it cannot open');
+    } finally {
+      await shut.restore();
+    }
+  });
+});
+
+test('(F1c) a run that makes a copy and stops because vendor-copies cannot be opened: stderr names the folder and the exit code is the stop\'s', posixOnly, async () => {
+  for (const args of [['scan', '--vendor', 'cursor', '--json'], ['scan', '--vendor', 'cursor', '--json', '--quiet']]) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(root);
+      const shut = await shutCopiesFolder(input.data);
+      const label = args.join(' ');
+      try {
+        assertRefuses(shut.folder);
+        const result = runCli(args, input.env);
+        assert.equal(result.status, 3, `${label}: the exit code is the stop's: ${result.stderr}`);
+        assert.ok(linesNaming(result.stderr, shut.folder).length >= 1, `${label}: stderr names ${shut.folder}: ${result.stderr}`);
+        assert.equal(result.stderr.split('\n').includes(`aiplanaudit: cannot open the copy folder (EACCES); nothing was saved and database copies from earlier scans may remain. Check access to the copy folder and run the scan again.`), true, `${label}: the stop's line: ${result.stderr}`);
+      } finally {
+        await shut.restore();
+      }
+    });
+  }
+});
+
+// A marked run folder of the run-name pattern that cannot be opened, inside an openable vendor-copies.
+async function plantShutRun(data: string): Promise<{ folder: string; name: string; run: string; restore(): Promise<void> }> {
+  const folder = path.join(data, COPIES);
+  const name = `${finishedPid()}-x-00000000000000f2`;
+  const run = await plantMarkedRun(folder, name);
+  await chmod(run, 0o000);
+  return { folder, name, run, async restore() { await chmod(run, 0o700); } };
+}
+
+test('(F2) a run folder the tool cannot open is counted in the one stderr leftover line and named there', posixOnly, async () => {
+  for (const args of [['scan', '--vendor', 'claude', '--json'], ['scan', '--vendor', 'claude', '--json', '--quiet']]) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(root);
+      const shut = await plantShutRun(input.data);
+      const label = args.join(' ');
+      try {
+        assertRefuses(shut.run);
+        const result = runCli(args, input.env);
+        assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+        assert.equal(existsSync(shut.run), true, `${label}: the run folder stays`);
+        const lines = linesNaming(result.stderr, shut.folder);
+        assert.equal(lines.length, 1, `${label}: one stderr line names ${shut.folder}: ${result.stderr}`);
+        assert.ok((lines[0] as string).includes(shut.name), `${label}: the line names the run folder ${shut.name}: ${lines[0]}`);
+        assert.ok(numbersOutside(lines[0] as string, [shut.run, shut.folder, shut.name]).includes(1), `${label}: the line counts it, 1: ${lines[0]}`);
+        assert.equal(lines[0], `Leftover copy folders: 1 in ${shut.folder}; possibly from a scan still running: 0; folders that could not be opened: ${shut.run}`);
+      } finally {
+        await shut.restore();
+      }
+    });
+  }
+});
+
+test('(F2) doctor counts and names a run folder it cannot open, with the warn finding', posixOnly, async () => {
+  await withTempFolder(async (root) => {
+    const input = await quietLayout(root);
+    const shut = await plantShutRun(input.data);
+    try {
+      assertRefuses(shut.run);
+      const text = runCli(['doctor'], input.env);
+      assert.equal(text.status, 0, text.stderr);
+      const lines = linesNaming(text.stdout, shut.folder).filter((line) => !line.startsWith('Findings:'));
+      assert.equal(lines.length, 1, `one doctor line names ${shut.folder}: ${text.stdout}`);
+      assert.ok((lines[0] as string).includes(shut.name), `the doctor line names the run folder ${shut.name}: ${lines[0]}`);
+      assert.ok(numbersOutside(lines[0] as string, [shut.run, shut.folder, shut.name]).includes(1), `the doctor line counts it, 1: ${lines[0]}`);
+      assert.equal(lines[0], `Leftover copy folders: 1; possibly from a scan still running: 0; folder: ${shut.folder}; folders that could not be opened: ${shut.run}`);
+      const json = runCli(['doctor', '--json'], input.env);
+      assert.equal(json.status, 0, json.stderr);
+      const document = JSON.parse(json.stdout) as DoctorJson;
+      assert.equal(document.leftoverCopies?.count, 1, `leftoverCopies.count counts it: ${json.stdout}`);
+      assert.deepEqual(document.leftoverCopies?.unopenedRuns, [shut.run], `leftoverCopies.unopenedRuns names it: ${json.stdout}`);
+      const finding = document.findings.find((entry) => entry.kind === 'leftoverCopies');
+      assert.equal(finding?.severity, 'warn', `a leftoverCopies finding at warn: ${json.stdout}`);
+      assert.equal(finding.count, 1);
+      const failOn = runCli(['doctor', '--fail-on', 'warn'], input.env);
+      assert.equal(failOn.status, 2, 'doctor --fail-on warn exits 2 with a run folder it cannot open');
+    } finally {
+      await shut.restore();
+    }
+  });
+});
+
+interface LeftoverEngine {
+  inspectVendorCopies(dataFolder: string): { folder: string; count: number; liveCount: number };
+  setVendorCopyNoticeListener(listener: ((notice: { kind: string; count?: number }) => void) | undefined): void;
+  sweepVendorCopies(dataFolder: string): Promise<void>;
+}
+
+// The run's own pid is in the folder's name, but the folder is not one of this run's own: it is still a leftover.
+test('(F4) a leftover run folder carrying this process\'s pid is counted by the doctor inspection', async () => {
+  const engine = await import(engineUrl) as LeftoverEngine;
+  await withTempFolder(async (root) => {
+    const data = path.join(root, 'data');
+    await plantMarkedRun(path.join(data, COPIES), `${process.pid}-x-00000000000000f4`);
+    assert.equal(engine.inspectVendorCopies(data).count, 1, 'the folder with this pid is counted');
+  });
+});
+
+test('(F4) a leftover run folder carrying this process\'s pid is counted in the run\'s leftover notice', async () => {
+  const engine = await import(engineUrl) as LeftoverEngine;
+  await withTempFolder(async (root) => {
+    const data = path.join(root, 'data');
+    const run = await plantMarkedRun(path.join(data, COPIES), `${process.pid}-x-00000000000000f5`);
+    const counts: number[] = [];
+    engine.setVendorCopyNoticeListener((notice) => { if (notice.kind === 'leftoverCopies') counts.push(notice.count as number); });
+    try { await engine.sweepVendorCopies(data); } finally { engine.setVendorCopyNoticeListener(undefined); }
+    assert.equal(existsSync(run), true, 'a live owner\'s folder stays');
+    assert.deepEqual(counts, [1], 'the notice counts the folder with this pid');
+  });
+});
+
+test('(F7) the line for a copy whose own folder cannot be removed names that run folder under vendor-copies', async () => {
+  for (const vendor of ['cursor', 'codex']) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(root);
+      const preload = path.join(root, 'remove-fault.mjs');
+      await writeFile(preload, removalFaultPreload());
+      const folder = path.join(input.data, COPIES);
+      const result = runCli(['scan', '--vendor', vendor, '--json'], { ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` });
+      const left = readdirSync(folder);
+      assert.equal(left.length, 1, `${vendor}: the run's own folder is left behind`);
+      const run = path.join(folder, left[0] as string);
+      assert.equal(linesNaming(result.stderr, run).length, 1, `${vendor}: one stderr line names ${run}: ${result.stderr}`);
+    });
+  }
 });

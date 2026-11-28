@@ -1,6 +1,6 @@
 # Data sources
 
-`aiplanaudit scan` is the only command that reads vendor transcript contents. This version reads Claude Code JSONL files recursively below these project folders:
+`aiplanaudit scan` reads vendor transcripts; `report`, `quota`, `rate`, `drift`, `prices` and `reconcile` also scan first unless you pass `--no-scan`. This version reads Claude Code JSONL files recursively below these project folders:
 
 - `~/.claude/projects/`
 - `~/.config/claude/projects/`
@@ -14,7 +14,7 @@ For repeated Claude assistant lines with the same message id, request id and ite
 
 Codex reads each configured home's `sessions/YYYY/MM/DD/rollout-*.jsonl`, `.jsonl.zst` files and both forms under `archived_sessions/`. `CODEX_HOME` entries are separated by the operating system path delimiter and replace `~/.codex` for that run. The CLI version comes only from `session_meta.payload.cli_version`. Codex stable record ids use the response id where present, else the session id and a digest of the cumulative token total. Unchanged zstd archives are skipped by compressed size and modification time; a changed archive is decompressed from the start and record ids dedupe it.
 
-`session_index.jsonl` is inspected for session ids only. Names and titles are not projected. `logs_2.sqlite` is opened read-only for a thread-id to service-tier join when its schema has those columns. Rollout `thread_settings_applied` values take precedence. Busy or locked log databases are counted and skipped.
+`session_index.jsonl` is inspected for session ids only. Names and titles are not projected. `logs_2.sqlite` is copied whole with its WAL and shared-memory files into the data folder's `vendor-copies` sub-folder on your computer. The copy is opened read-only for a thread-id to service-tier join when its schema has those columns. Rollout `thread_settings_applied` values take precedence. Busy or locked log databases are counted and skipped.
 
 Codex never reads `auth.json`, `history.jsonl`, `config.toml`, any other database, credentials, login files or unrelated home entries. Native Windows and WSL rows remain `unprobed`.
 
@@ -42,11 +42,11 @@ The CLI reads its own `store.db` for `report`, `reconcile`, `prices`, `receipt`,
 
 A report applies its window and filters on a read-only connection. It uses the same records for its receipt. A separate short write under the store lock then stores the receipt. Filtered JSON, CSV and NDJSON exports apply their filters in the query. They write rows as they are read, waiting when stdout cannot accept more.
 
-HTML export uses the same record filters. It reads quota observations locally and rate records only across the observation span. Drift is derived from those rates. A short write then stores the HTML receipt, with a warning if it fails. The visible tree shows at most 200 session rows. Embedded JSON omits session rows by default. With `--full-session-ids`, the embedded JSON keeps every filtered session row.
+HTML export uses the same record filters. It reads quota observations locally and rate records only across the observation span. Drift is derived from those rates. A short write then stores the HTML receipt, with a warning if it fails. The visible tree shows at most 200 session rows. Embedded JSON omits session rows and machine ids by default. With `--full-session-ids`, the embedded JSON keeps every filtered session row and includes machine ids.
 
 Telemetry payload generation opens the store read-only. Creating the random install id in `meta` uses a short write under the store lock. That writable open can also create or migrate the store and write `machineId` and `firstRun`. `telemetry-choice.json` and `telemetry-queue.json` are beside the store. Neither file contains a clock time.
 
-`reconcile --ccusage <json>` reads only the named ccusage 20.0.50 daily JSON file and the local store. It refuses a file larger than 10 MiB before reading it and never runs ccusage. Daily rows must sum to the root totals within one micro-USD and a day and model pair may occur only once. A model filter rebuilds the ccusage day total from that model. Priced usage remains comparable when another record is unpriced; unpriced record and token counts and one micro-USD rounding are separate categories. Claude model rows carry ccusage's model cost; Codex model costs remain unknown because the supplied Codex daily shape has cost only at day level. Use the same `--tz` value when producing the ccusage file and running reconciliation. An explicit correction writes one reasoned audit overlay to the `corrections` table and leaves every stored usage record unchanged.
+`reconcile --ccusage <json>` reads the named ccusage 20.0.50 daily JSON file and local store, scanning vendor files first unless you pass `--no-scan`. It refuses a file larger than 10 MiB before reading it and never runs ccusage. Daily rows must sum to the root totals within one micro-USD and a day and model pair may occur only once. A model filter rebuilds the ccusage day total from that model. Priced usage remains comparable when another record is unpriced; unpriced record and token counts and one micro-USD rounding are separate categories. Claude model rows carry ccusage's model cost; Codex model costs remain unknown because the supplied Codex daily shape has cost only at day level. Use the same `--tz` value when producing the ccusage file and running reconciliation. An explicit correction writes one reasoned audit overlay to the `corrections` table and leaves every stored usage record unchanged.
 
 The lock names its host and process. A same-host lock is removed only when its process is provably gone. A lock from another host is removed only after the stale age. A legacy lock without a host is checked as local. An unreadable lock is aged from its file modification time and becomes stale after five minutes.
 
@@ -64,10 +64,10 @@ The reader maintainer does not capture Cursor's vendor version and reports it as
 
 The status line hook checks for the native SQLite driver before opening the store. If the native driver is unavailable, capture is skipped and counted for `doctor`; the WASM database is not loaded on the hook path.
 
-AI Plan Audit never reads prompt or response text for analysis, credentials or keychains, browser cookies, or other apps' data. A transcript line is parsed in memory only long enough to project an allow-listed metadata envelope; text and clear paths are discarded before storage.
+AI Plan Audit does not save prompt or response text or Cursor auth keys to `store.db`. It never reads keychains, browser cookies, or other apps' data. A transcript line is parsed in memory only long enough to project an allow-listed metadata envelope; text and clear paths are discarded before storage.
 
 Exports default to every record without machine and account identity fields. `--all` includes those hashed or local identifiers and schema metadata for a later idempotent import. JSON uses schema `aiplanaudit.export.v1`; CSV and NDJSON carry the same record fields.
 
-HTML export produces a local report file with embedded `aiplanaudit.report.v1` JSON, inline styles and inline brand artwork. It cannot be imported as usage records. Embedded JSON omits session rows by default. `--full-session-ids` includes every filtered session row with session ids. The file has no executable script, external asset or network request. Subscription shows `-` with a `No data` note. Unrecorded reconciliation values show `No data`.
+HTML export produces a local report file with embedded `aiplanaudit.report.v1` JSON, inline styles and inline brand artwork. It cannot be imported as usage records. Embedded JSON omits session rows and machine ids by default. `--full-session-ids` includes every filtered session row with session ids, and includes machine ids. The file has no executable script, external asset or network request. Subscription shows `-` with a `No data` note. Unrecorded reconciliation values show `No data`.
 
 Cursors, raw event envelopes, corrections, receipts and the local price snapshot stay on the machine that read the source files. They are never exported or imported. Imported records carry no stored cost, so the receiving machine prices them with its own snapshot and creates receipts for its own totals.

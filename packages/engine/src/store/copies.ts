@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, createReadStream, createWriteStream, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmdirSync, statSync, unlinkSync, writeSync, type BigIntStats } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, createWriteStream, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmdirSync, statSync, unlinkSync, writeSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
@@ -34,6 +34,14 @@ export class CopyFolderUnwritableError extends DataFolderCopyError {
   }
 }
 
+// An existing copies sub-folder that cannot be opened or listed: copies from earlier runs may still be in it.
+export class CopiesFolderUnopenedError extends DataFolderCopyError {
+  constructor(code: string) {
+    super(`cannot open the copy folder (${code}); nothing was saved and database copies from earlier scans may remain. Check access to the copy folder and run the scan again.`);
+    this.name = 'CopiesFolderUnopenedError';
+  }
+}
+
 export interface VendorCopyRun {
   folder: string;
   copy(source: string, target: string): Promise<void>;
@@ -50,10 +58,27 @@ const MARKER_LIMIT = 256;
 export const UNTIMED_RUN_LIMIT_MS = 24 * 60 * 60 * 1000;
 const MARKER_REFRESH_MS = 30 * 1000;
 const liveRuns = new Map<string, LiveRun>();
+// This process's own run folders already said as left behind; the same process's leftover line does not count them again.
+const leftBehindRuns = new Set<string>();
 const handledSignals = ['SIGINT', 'SIGTERM'] as const;
 
 export function vendorCopiesFolder(dataFolder: string): string {
   return path.join(dataFolder, VENDOR_COPIES_FOLDER);
+}
+
+// What the clean-up could not remove, said to whoever listens (the CLI, on stderr); with no listener nothing is said.
+export type VendorCopyNotice =
+  | { kind: 'copyLeftBehind'; folder: string }
+  | { kind: 'leftoverCopies'; folder: string; count: number; liveCount: number; unopenedRuns?: string[] }
+  | { kind: 'copiesFolderUnopened'; folder: string; code: string };
+let noticeListener: ((notice: VendorCopyNotice) => void) | undefined;
+
+export function setVendorCopyNoticeListener(listener: ((notice: VendorCopyNotice) => void) | undefined): void {
+  noticeListener = listener;
+}
+
+function notify(notice: VendorCopyNotice): void {
+  try { noticeListener?.(notice); } catch { /* a notice must not change the clean-up */ }
 }
 
 // Linux only: the start time of a process in clock ticks since boot (field 22 of /proc/<pid>/stat).
@@ -200,10 +225,19 @@ function markerModified(run: FolderHandle, name: string): number | undefined {
   }
 }
 
-// Opens a run folder beneath its parent: its exact name pattern and a real directory, never a link. Undefined for anything else.
-function openRunFolder(parent: FolderHandle, name: string): FolderHandle | undefined {
+// Opens a run folder beneath its parent: its exact name pattern and a real directory, never a link. Undefined for anything else;
+// 'unopened' for a real directory of that name that cannot be opened.
+function openRunFolderOrUnopened(parent: FolderHandle, name: string): FolderHandle | 'unopened' | undefined {
   if (!RUN_NAME.test(name) || !unchanged(parent)) return undefined;
-  try { return openFolder(beneath(parent, name)); } catch { return undefined; }
+  try { return openFolder(beneath(parent, name)); } catch (error) {
+    if (error instanceof CopyFolderBlockedError) return undefined;
+    try { return lstatSync(beneath(parent, name)).isDirectory() ? 'unopened' : undefined; } catch { return undefined; }
+  }
+}
+
+function openRunFolder(parent: FolderHandle, name: string): FolderHandle | undefined {
+  const run = openRunFolderOrUnopened(parent, name);
+  return run === 'unopened' ? undefined : run;
 }
 
 // A run folder the tool made: its exact name pattern, a real directory, and the tool's marker in it.
@@ -223,25 +257,108 @@ function sameEntry(parent: FolderHandle, name: string, run: FolderHandle): boole
 
 // Removes an open run folder only while it holds nothing but the tool's own copy files and marker, all regular files;
 // anything else in it and the folder is left as it is. Each removal goes beneath the handles, or after a re-check of them.
-function removeRunFolder(parent: FolderHandle, name: string, run: FolderHandle): void {
-  if (!unchanged(parent, run)) return;
+// True once the folder is removed.
+function removeRunFolder(parent: FolderHandle, name: string, run: FolderHandle): boolean {
+  if (!unchanged(parent, run)) return false;
   const entries = readdirSync(run.base);
-  if (!entries.every((entry) => (entry === VENDOR_COPY_RUN_MARKER || COPY_NAMES.has(entry)) && lstatSync(beneath(run, entry)).isFile())) return;
+  if (!onlyOwnFiles(run, entries)) return false;
   const ordered = [...entries.filter((entry) => entry !== VENDOR_COPY_RUN_MARKER), ...entries.filter((entry) => entry === VENDOR_COPY_RUN_MARKER)];
   for (const entry of ordered) {
-    if (!unchanged(parent, run)) return;
+    if (!unchanged(parent, run)) return false;
     unlinkSync(beneath(run, entry));
   }
-  if (!unchanged(parent) || !sameEntry(parent, name, run)) return;
+  if (!unchanged(parent) || !sameEntry(parent, name, run)) return false;
   rmdirSync(beneath(parent, name));
+  return true;
+}
+
+function onlyOwnFiles(run: FolderHandle, entries: string[]): boolean {
+  return entries.every((entry) => (entry === VENDOR_COPY_RUN_MARKER || COPY_NAMES.has(entry)) && lstatSync(beneath(run, entry)).isFile());
+}
+
+// True when a sweep would remove this run folder: the tool's marker, no live owner, only the tool's own files, and writable.
+function sweepWouldRemove(run: FolderHandle, name: string): boolean {
+  try {
+    const modified = markerModified(run, name);
+    if (modified === undefined || vendorCopyRunLive(name, modified)) return false;
+    if (!onlyOwnFiles(run, readdirSync(run.base))) return false;
+    accessSync(run.base, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// unopenedRuns (present only when not empty) names the run folders counted that could not be opened.
+// folderError (with no counts) is the state of an existing copies sub-folder that could not be opened or listed.
+export type VendorCopyLeftovers =
+  | { folder: string; count: number; liveCount: number; unopenedRuns?: string[]; folderError?: undefined }
+  | { folder: string; folderError: string };
+
+// Counts the run folders under the copies sub-folder that are not this process's own, and how many of them look live.
+// Removes nothing. With skipRemovable set, run folders the next sweep would remove are not counted.
+function leftoversBeneath(parent: FolderHandle, skipRemovable: boolean): VendorCopyLeftovers {
+  const leftovers: { folder: string; count: number; liveCount: number; unopenedRuns?: string[] } = { folder: parent.folder, count: 0, liveCount: 0 };
+  let entries: string[];
+  if (!unchanged(parent)) return leftovers;
+  try {
+    entries = readdirSync(parent.base);
+  } catch (error) {
+    return { folder: parent.folder, folderError: errorCode(error) ?? 'unknown' };
+  }
+  for (const name of entries) {
+    if (!RUN_NAME.test(name) || liveRuns.has(name) || leftBehindRuns.has(name)) continue;
+    const run = openRunFolderOrUnopened(parent, name);
+    if (run === 'unopened') {
+      leftovers.count += 1;
+      (leftovers.unopenedRuns ??= []).push(path.join(parent.folder, name));
+      continue;
+    }
+    if (!run) continue;
+    try {
+      if (skipRemovable && sweepWouldRemove(run, name)) continue;
+      leftovers.count += 1;
+      const modified = markerModified(run, name);
+      if (modified !== undefined && vendorCopyRunLive(name, modified)) leftovers.liveCount += 1;
+    } finally {
+      closeFolder(run);
+    }
+  }
+  return leftovers;
+}
+
+function reportLeftovers(parent: FolderHandle): void {
+  if (!noticeListener) return;
+  const leftovers = leftoversBeneath(parent, false);
+  if (leftovers.folderError !== undefined) notify({ kind: 'copiesFolderUnopened', folder: leftovers.folder, code: leftovers.folderError });
+  else if (leftovers.count > 0) notify({ kind: 'leftoverCopies', ...leftovers });
+}
+
+// An existing copies sub-folder that cannot be opened: undefined for a missing folder or a file or link in its place.
+function unopenedFolderCode(error: unknown): string | undefined {
+  if (error instanceof DataFolderCopyError || errorCode(error) === 'ENOENT') return undefined;
+  return errorCode(error) ?? 'unknown';
+}
+
+// What a sweep would leave in the data folder's copies sub-folder, read without removing anything (for doctor).
+export function inspectVendorCopies(dataFolder: string): VendorCopyLeftovers {
+  const folder = vendorCopiesFolder(dataFolder);
+  let parent: FolderHandle | undefined;
+  try { parent = openFolder(folder); } catch (error) {
+    const code = unopenedFolderCode(error);
+    return code === undefined ? { folder, count: 0, liveCount: 0 } : { folder, folderError: code };
+  }
+  if (!parent) return { folder, count: 0, liveCount: 0 };
+  try { return leftoversBeneath(parent, true); } finally { closeFolder(parent); }
 }
 
 function sweepBeneath(parent: FolderHandle): void {
   let entries: string[];
+  if (!unchanged(parent)) return;
   try {
-    if (!unchanged(parent)) return;
     entries = readdirSync(parent.base);
-  } catch {
+  } catch (error) {
+    notify({ kind: 'copiesFolderUnopened', folder: parent.folder, code: errorCode(error) ?? 'unknown' });
     return;
   }
   for (const name of entries) {
@@ -258,12 +375,20 @@ function sweepBeneath(parent: FolderHandle): void {
 }
 
 // Removes the run folders in the copies sub-folder that the tool made and no live run owns. Nothing else there is opened or removed,
-// and a copies sub-folder that is a file or a link is left alone. Best effort: what cannot be removed now is tried again next run.
+// and a copies sub-folder that is a file or a link is left alone. Best effort: what cannot be removed now is tried again next run,
+// and what is still there afterwards is said to the notice listener.
 export async function sweepVendorCopies(dataFolder: string): Promise<void> {
   let parent: FolderHandle | undefined;
-  try { parent = openFolder(vendorCopiesFolder(dataFolder)); } catch { return; }
+  try { parent = openFolder(vendorCopiesFolder(dataFolder)); } catch (error) {
+    const code = unopenedFolderCode(error);
+    if (code !== undefined) notify({ kind: 'copiesFolderUnopened', folder: vendorCopiesFolder(dataFolder), code });
+    return;
+  }
   if (!parent) return;
-  try { sweepBeneath(parent); } finally { closeFolder(parent); }
+  try {
+    sweepBeneath(parent);
+    reportLeftovers(parent);
+  } finally { closeFolder(parent); }
 }
 
 interface LiveRun {
@@ -282,13 +407,19 @@ function touchMarker(live: LiveRun): void {
 }
 
 // Removes this process's own run folder (the same rule: only the tool's own files) and closes its handles.
+// A folder that cannot be removed is said to the notice listener at once, so a signal's path says it too.
 function removeOwnRun(live: LiveRun): void {
   if (live.refresh) clearInterval(live.refresh);
   if (live.marker !== undefined) {
     try { closeSync(live.marker); } catch { /* already closed */ }
     live.marker = undefined;
   }
-  try { if (live.run) removeRunFolder(live.parent, live.name, live.run); } catch { /* the next run sweeps it */ } finally {
+  let removed = false;
+  try { if (live.run) removed = removeRunFolder(live.parent, live.name, live.run); } catch { /* the next run sweeps it */ } finally {
+    if (live.run && !removed) {
+      leftBehindRuns.add(live.name);
+      notify({ kind: 'copyLeftBehind', folder: path.join(live.parent.folder, live.name) });
+    }
     closeFolder(live.run);
     closeFolder(live.parent);
     liveRuns.delete(live.name);
@@ -326,7 +457,13 @@ function openCopiesFolder(folder: string): FolderHandle {
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error;
   }
-  const parent = openFolder(folder);
+  let parent: FolderHandle | undefined;
+  try { parent = openFolder(folder); } catch (error) {
+    const code = unopenedFolderCode(error);
+    if (code === undefined) throw error;
+    notify({ kind: 'copiesFolderUnopened', folder, code });
+    throw new CopiesFolderUnopenedError(code);
+  }
   if (!parent) throw Object.assign(new Error('the copies sub-folder is gone'), { code: 'ENOENT' });
   try {
     if (parent.fd !== undefined && (fstatSync(parent.fd).mode & 0o777) !== 0o700
@@ -347,6 +484,7 @@ export async function startVendorCopy(dataFolder: string): Promise<VendorCopyRun
     throw dataFolderError(error);
   }
   sweepBeneath(parent);
+  reportLeftovers(parent);
   const name = `${process.pid}-${processStartToken(process.pid) ?? 'x'}-${randomBytes(8).toString('hex')}`;
   const live: LiveRun = { name, parent, run: undefined, marker: undefined, refresh: undefined };
   if (liveRuns.size === 0) installHandlers();

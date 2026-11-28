@@ -1,6 +1,6 @@
 # AI Plan Audit
 
-AI Plan Audit tells a person, and later a company, whether each AI coding subscription they pay for is the right one, with receipts.
+A free command-line tool that reads the usage your AI coding tools log on your machine and shows you, with receipts, tokens, API-equivalent costs and reported quota use.
 
 AI Plan Audit stores your Claude Code, Codex and Cursor usage in a local SQLite store. It captures reported quota windows and stores receipts.
 
@@ -21,7 +21,7 @@ aiplanaudit --help
 
 Windows: tested in CI, not yet on a real machine.
 
-History begins when `aiplanaudit scan` first ingests usage. No scheduler is installed; `aiplanaudit statusline install` keeps Claude usage continuous. A gap longer than a vendor's own retention window cannot be recovered.
+History begins when `aiplanaudit scan` first ingests usage. No scheduler is installed; `aiplanaudit statusline install`, unavailable on native Windows, records the settings path, hashes and prior and installed `statusLine` settings for undo. Each statusline capture keeps only rate-limit percentages and reset times. A gap longer than a vendor's own retention window cannot be recovered.
 
 ## Build from source for contributors
 
@@ -36,14 +36,15 @@ node packages/cli/bin/aiplanaudit.js --help
 ## Environment
 
 - `AIPLANAUDIT_HOME` changes the CLI data folder; `--store <dir>` overrides it for one run.
-- A scan reads Cursor's and Codex's SQLite databases from copies in `vendor-copies`, inside your data folder. Copies do not use the operating system temp folder. New copy folders use mode 0700, and copies use mode 0600.
-- The scan removes its copies when it ends, including on Ctrl-C or SIGTERM. Cleanup checks for leftovers from killed runs whenever a writable store opens or a database copy starts. It removes only run folders made by the tool and carrying its `.aiplanaudit-run` marker. Other contents stay in place.
+- A scan reads Cursor's and Codex's SQLite databases from copies in `vendor-copies`, inside your data folder. Copies follow the data folder set by `--store` or `AIPLANAUDIT_HOME`. On macOS and Linux, new copy folders use mode 0700, and copies use mode 0600.
+- The scan tries to remove each copy when reading ends, including on Ctrl-C or SIGTERM, but a copy can be left. Failed removals are reported with the copy folder on stderr; `aiplanaudit doctor` counts leftover folders. Cleanup checks for leftovers from killed runs whenever a writable store opens or a database copy starts. It removes only run folders made by the tool and carrying its `.aiplanaudit-run` marker. Other contents stay in place.
 - If a file or symbolic link named `vendor-copies` blocks a required copy, the scan stops without removing it. If the data folder's volume has no room for a required copy, the scan stops and saves nothing.
-- The store, `store.db`, is created with mode 0600. SQLite controls the initial permissions of the `-wal`, `-shm` and `-journal` files. On systems other than Windows, opening the store removes group and other permissions from `store.db` and its `-wal`, `-shm` and `-journal` files. Owner permissions stay unchanged.
+- On macOS and Linux, the store, `store.db`, is created with mode 0600. SQLite controls the initial permissions of the `-wal`, `-shm` and `-journal` files. On systems other than Windows, opening the store removes group and other permissions from `store.db` and its `-wal`, `-shm` and `-journal` files. Owner permissions stay unchanged.
 - Each failed statusline capture writes a `statusline-capture-failures.json.*.event` file in your data folder. When the count reaches 50 or more, that same tick tries to add the events to `statusline-capture-failures.json` and delete them. If the store lock is busy or files cannot be processed, the count can exceed 50. Unreadable events are skipped. `doctor` counts recorded failures and pending events.
 - `CLAUDE_CONFIG_DIR` is split with the operating system path delimiter. Its entries replace default Claude reads for that run.
 - `CODEX_HOME` is split with the operating system path delimiter. Its entries replace the default Codex home for that run.
 - `AIPLANAUDIT_FORCE_WASM=1` forces the bundled WASM SQLite fallback for diagnostics and tests.
+- `AIPLANAUDIT_TEST_COPY_FAILURE=ENOSPC` makes a copy fail as if the disk were full, for tests.
 - With `AIPLANAUDIT_TELEMETRY=off` set, any telemetry command saves the off choice. Other commands do not save the off choice. Setting the variable does not clear queued snapshots. After you unset the variable, the choice stays off until you run `aiplanaudit telemetry on`. POSIX: `AIPLANAUDIT_TELEMETRY=off aiplanaudit telemetry status`. PowerShell: `$env:AIPLANAUDIT_TELEMETRY = "off"; aiplanaudit telemetry status`.
 - With `DO_NOT_TRACK=1` set, any telemetry command saves the off choice, with the same effect as `AIPLANAUDIT_TELEMETRY=off`. POSIX: `DO_NOT_TRACK=1 aiplanaudit telemetry status`. PowerShell: `$env:DO_NOT_TRACK = "1"; aiplanaudit telemetry status`.
 
@@ -55,7 +56,7 @@ The telemetry payload excludes prompts, code, file and project names, branch nam
 
 ## Troubleshooting
 
-- A scan needs database copies when Codex's `logs_2.sqlite` or Cursor's `state.vscdb` is present. If the `vendor-copies` folder cannot be written when a copy is needed, the whole scan fails and saves nothing. Without either database, a full scan can run without copies. `aiplanaudit scan --vendor claude` needs no database copy.
+- A scan needs database copies when Codex's `logs_2.sqlite` or Cursor's `state.vscdb` is present. If the `vendor-copies` folder cannot be written when a copy is needed, the whole scan fails and saves nothing. On macOS and Linux, if the folder cannot be opened, the scan reports its path and error on stderr and stops with exit code 3. Without either database, a full scan can run without copies. `aiplanaudit scan --vendor claude` needs no database copy.
 
 ## Verb reference
 
@@ -131,7 +132,7 @@ Notes:
 - Claude Code and Codex are read incrementally. Cursor token counts come from its local log and are not billed figures.
 - CLAUDE_CONFIG_DIR entries are split with the operating system path delimiter and replace default reads for that run.
 - CODEX_HOME uses the same split and replacement rule for Codex homes.
-- Scan is the only command that reads vendor files; scan and import are the only record writers and use the same lock.
+- The report, quota, rate, drift, prices and reconcile commands scan vendor files first unless --no-scan is passed. Scan and import write records using the same lock; update writes records from stored data without reading vendor files.
 - A scan writes its records, raw envelopes, cursors and quota observations in one transaction.
 
 Examples:

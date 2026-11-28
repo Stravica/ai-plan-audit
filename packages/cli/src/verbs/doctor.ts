@@ -5,8 +5,9 @@ import { readCursorDiagnosticSummary } from '../../../engine/src/readers/cursor/
 import { safeCursorClientVersion } from '../../../engine/src/readers/cursor/raw.js';
 import { CURSOR_READER_VERSION } from '../../../engine/src/readers/cursor/schema.js';
 import { getPlatformDetails, resolveOwnFolders } from '../../../engine/src/platform/index.js';
-import { inspectLockState, inspectStore, openStore, storeExists, type LockState } from '../../../engine/src/store/index.js';
+import { inspectLockState, inspectStore, inspectVendorCopies, openStore, storeExists, type LockState } from '../../../engine/src/store/index.js';
 import type { StoreInspection } from '../../../engine/src/store/index.js';
+import type { VendorCopyLeftovers } from '../../../engine/src/store/copies.js';
 import { isUnknownEvent } from '../../../engine/src/readers/unknown.js';
 import { readCaptureFailureReport, readInstallRecord } from '../../../engine/src/statusline/index.js';
 import { priceSnapshot } from '../../../engine/src/prices/index.js';
@@ -18,7 +19,7 @@ export const DOCTOR_STALE_PRICE_DAYS = 30;
 
 export type DoctorFindingKind = 'storeIntegrity' | 'wasmDriver' | 'storeLock' | 'captureFailure'
   | 'unknownEvents' | 'unparsedLines' | 'busyVendorFile' | 'stalePriceSnapshot' | 'pendingStatusline'
-  | 'invalidCaptureCounters';
+  | 'invalidCaptureCounters' | 'leftoverCopies' | 'copiesFolderUnopened';
 
 export interface DoctorFinding {
   kind: DoctorFindingKind;
@@ -35,6 +36,7 @@ interface DoctorFacts {
     operation: 'install' | 'remove' | null; captureCountersValid: boolean };
   vendors: Array<{ vendor: string; unknownEvents: number; unparsedLines: number; busyLogs: number }>;
   priceSnapshot: { ageDays: number };
+  leftoverCopies?: { count: number; folderError?: undefined } | { folderError: string };
 }
 
 export interface DoctorResult {
@@ -55,6 +57,9 @@ export interface DoctorResult {
     tokenMismatches: number; paths: Array<{ path: string; status: string; verification: string }> }>;
   priceSnapshot: { id: string; retrievedAt: string; ageDays: number };
   feed: FeedCheckResult;
+  // Copy folders the clean-up would leave in the data folder's vendor-copies folder; liveCount of them look live.
+  // folderError, in place of the counts, when the folder exists but could not be opened; unopenedRuns names counted run folders not opened.
+  leftoverCopies: VendorCopyLeftovers;
   findings: DoctorFinding[];
 }
 
@@ -96,6 +101,11 @@ export function doctorFindings(facts: DoctorFacts): DoctorFinding[] {
     findings.push({ kind: 'stalePriceSnapshot', severity: 'warn',
       detail: `price snapshot is older than ${DOCTOR_STALE_PRICE_DAYS} days` });
   }
+  if (facts.leftoverCopies?.folderError !== undefined) findings.push({ kind: 'copiesFolderUnopened', severity: 'warn',
+    detail: 'cannot open the vendor-copies sub-folder of the data folder; database copies may remain in it' });
+  const leftoverCount = facts.leftoverCopies?.folderError === undefined ? facts.leftoverCopies?.count ?? 0 : 0;
+  if (leftoverCount > 0) findings.push({ kind: 'leftoverCopies', severity: 'warn',
+    detail: 'Database copy folders remain in the vendor-copies sub-folder of the data folder', count: leftoverCount });
   return findings;
 }
 
@@ -200,6 +210,7 @@ export async function doctorResult(
     })),
     priceSnapshot: price,
     feed: await feedCheck({ currentVersion: await readPackageVersion(), enabled: FEED_CHECK_ENABLED }),
+    leftoverCopies: inspectVendorCopies(resolveOwnFolders(store).data),
     findings: [],
   };
   result.findings = doctorFindings({ ...result, statusline: { ...result.statusline, captureCountersValid: capture.valid } });
@@ -226,6 +237,9 @@ export function formatDoctor(result: DoctorResult): string {
     `Quota observations: ${result.quotaObservations.map((row) => `${row.vendor}/${row.source}=${row.count}`).join(', ') || 'none'}`,
     `Price snapshot: ${result.priceSnapshot.id}; retrieved ${result.priceSnapshot.retrievedAt}; age ${result.priceSnapshot.ageDays} ${result.priceSnapshot.ageDays === 1 ? 'day' : 'days'}`,
     `Feed: ${result.feed.detail}`,
+    ...(!result.leftoverCopies ? [] : result.leftoverCopies.folderError !== undefined
+      ? [`Leftover copy folders: count unknown; cannot open ${result.leftoverCopies.folder} (${result.leftoverCopies.folderError})`]
+      : [`Leftover copy folders: ${result.leftoverCopies.count}; possibly from a scan still running: ${result.leftoverCopies.liveCount}; folder: ${result.leftoverCopies.folder}${result.leftoverCopies.unopenedRuns ? `; folders that could not be opened: ${result.leftoverCopies.unopenedRuns.join(', ')}` : ''}`]),
     ...result.vendors.map((vendor) => `${vendor.vendor}: reader ${vendor.readerVersion ?? 'not yet'}; ${vendor.paths.filter((item) => item.status === 'found').length} ${vendor.paths.filter((item) => item.status === 'found').length === 1 ? 'path' : 'paths'} found; versions ${vendor.versions.join(', ') || 'unknown'}; ${vendor.unknownEvents} unknown; ${vendor.unparsedLines} unparsed${vendor.busyLogs ? `; ${vendor.busyLogs} busy logs_2.sqlite` : ''}${vendor.vendor === 'cursor' ? `; join rate ${vendor.joinedRecords}/${vendor.recordsSeenForJoin}; ${vendor.equalityMatches} ${vendor.equalityMatches === 1 ? 'equality match' : 'equality matches'}; ${vendor.conversationsWithoutTokens} ${vendor.conversationsWithoutTokens === 1 ? 'conversation with no tokens' : 'conversations with no tokens'}; ${vendor.failedCopies} ${vendor.failedCopies === 1 ? 'failed copy' : 'failed copies'}; ${vendor.ambiguousTimes} ${vendor.ambiguousTimes === 1 ? 'ambiguous time' : 'ambiguous times'}; ${vendor.unknownExtraHeaders} ${vendor.unknownExtraHeaders === 1 ? 'unknown usage header' : 'unknown usage headers'}; ${vendor.nonBlankOptionalCells} ${vendor.nonBlankOptionalCells === 1 ? 'non-blank optional usage cell' : 'non-blank optional usage cells'}; ${vendor.tokenMismatches} ${vendor.tokenMismatches === 1 ? 'token mismatch' : 'token mismatches'}` : ''}`),
     `Findings: ${result.findings.map((finding) => `${finding.severity}/${finding.kind}${finding.vendor ? `/${finding.vendor}` : ''}${finding.count === undefined ? '' : `=${finding.count}`}`).join(', ') || 'none'}`,
   ].join('\n');
