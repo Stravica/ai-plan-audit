@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1032 290" width="1032" height="290">
+  <style type="text/css">
+    .t { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 13.3px; white-space: pre; }
+    .prompt { fill: #2b4ea2; }
+    .cmd { fill: #1f2a3d; }
+    .head { fill: #1f2a3d; font-weight: 600; }
+    .row { fill: #1f2a3d; }
+    .cost { fill: #2b4ea2; font-weight: 600; }
+    .note { fill: #525a6b; }
+  </style>
+  <rect x="1" y="1" width="1030" height="288" rx="22" fill="#fffefa"/>
+  <path d="M23 1H1009A22 22 0 0 1 1031 23V50H1V23A22 22 0 0 1 23 1Z" fill="#eaecf1"/>
+  <rect x="1" y="1" width="1030" height="288" rx="22" fill="none" stroke="#cad2e4" stroke-width="2"/>
+  <path d="M2 50H1030" fill="none" stroke="#cad2e4" stroke-width="1"/>
+  <g fill="#525a6b">
+    <circle cx="32" cy="26" r="4"/>
+    <circle cx="50" cy="26" r="4"/>
+    <circle cx="68" cy="26" r="4"/>
+  </g>
+  <g id="output">
+    <text class="t cmd" xml:space="preserve" x="32" y="84" textLength="240"><tspan class="prompt">$</tspan> aiplanaudit report --by week</text>
+    <text class="t head" xml:space="preserve" x="32" y="106" textLength="968">Group           Input     Output   Cache read   Write 5m   Write 1h  Idle gaps  Cursor billed   Miss cost  <tspan class="cost">API equivalent</tspan></text>
+    <text class="t row" xml:space="preserve" x="32" y="128" textLength="968">2026-10-26    516,480  1,208,370  110,622,986  2,417,829    325,823         13              -   $9.463206  <tspan class="cost">    $47.053735</tspan></text>
+    <text class="t row" xml:space="preserve" x="32" y="150" textLength="968">2026-11-02  1,710,721  3,947,653  376,199,980  7,778,512  1,071,033         12              -  $32.174016  <tspan class="cost">   $163.193044</tspan></text>
+    <text class="t row" xml:space="preserve" x="32" y="172" textLength="968">2026-11-09    646,320  2,696,228  265,199,645  5,766,657    777,203         17              -  $23.014968  <tspan class="cost">   $118.011157</tspan></text>
+    <text class="t row" xml:space="preserve" x="32" y="194" textLength="968">2026-11-16  1,636,089  3,001,796  276,227,353  5,827,194    792,206         19              -  $27.702674  <tspan class="cost">   $138.427225</tspan></text>
+    <text class="t row" xml:space="preserve" x="32" y="216" textLength="968">2026-11-23    384,485    773,503   62,736,712  1,528,809    198,850         10              -   $5.623932  <tspan class="cost">    $26.881928</tspan></text>
+    <text class="t note" xml:space="preserve" x="32" y="238" textLength="968">Claude, Codex held from 2026-10-28 on this machine; 0 unknown event types (see doctor); prices 2026-11-14 snapshot p-0002</text>
+    <text class="t note" xml:space="preserve" x="32" y="260" textLength="272">receipt r-91c47456c05b6d0f342095cb</text>
+  </g>
+</svg>

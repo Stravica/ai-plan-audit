@@ -9,7 +9,9 @@ import { openDatabase } from '../../store/database.js';
 import { currentPlatformInput } from '../claude/detect.js';
 import { FileReadError, forEachLine, READ_CHUNK_BYTES } from '../lines.js';
 import { codexLocationTable } from './detect.js';
-import { asObject, CODEX_READER_VERSION, codexKind, codexRecord, codexVersion, knownCodexKind, projectCodexEnvelope } from './schema.js';
+import { repairCodexRows } from './repair.js';
+import { applyCodexStateLine, asObject, CODEX_READER_VERSION, codexKind, codexRecord, codexStateLine, codexVersion, knownCodexKind, mapTier,
+  newCodexFileState, projectCodexEnvelope, takeRunningTotal, usageFigures, type CodexFileState, type JsonObject, type RunningTotalLine } from './schema.js';
 
 export interface CodexScanSummary {
   vendor: 'codex'; filesSeen: number; filesSkipped: number; recordsAdded: number; recordsUpdated: number; unknownEvents: number;
@@ -28,9 +30,6 @@ async function rolloutFiles(folder: string): Promise<string[]> {
   }));
   return nested.flat();
 }
-
-const mapTier = (value: unknown): StoreRecord['tier'] => value === 'priority' ? 'fast'
-  : ['standard', 'fast', 'batch', 'long-context'].includes(String(value)) ? value as StoreRecord['tier'] : 'standard';
 
 interface FileSnapshot {
   exists: boolean;
@@ -99,6 +98,43 @@ async function readDatabaseTiers(root: string, dataFolder: string): Promise<{ ti
   }
 }
 
+interface CarriedState { state: CodexFileState; versions: Set<string>; waiting: QuotaObservation[] }
+
+// A grown file's lines before the saved position give the state the new lines need. Only that state is kept: nothing is
+// counted or stored for a line an earlier scan read.
+async function carriedState(handle: FileHandle, end: number, buffer: Buffer, machineId: string,
+  databaseTiers: ReadonlyMap<string, StoreRecord['tier']>): Promise<CarriedState> {
+  const state = newCodexFileState(); const versions = new Set<string>();
+  let waiting: QuotaObservation[] = [];
+  await forEachLine(handle, 0, buffer, (line, offset) => {
+    if (offset >= end) return;
+    let event: unknown;
+    try { event = JSON.parse(line.toString('utf8')); } catch { return; }
+    const kind = codexKind(event);
+    applyCodexStateLine(state, codexStateLine(event, kind), databaseTiers);
+    if (kind === 'session_meta') { versions.add(codexVersion(event)); if (state.accountId) waiting = []; }
+    if (kind === 'token_usage_record') state.hasPerResponse = true;
+    if (kind === 'event_msg/token_count') {
+      const info = asObject(asObject(asObject(event)?.payload)?.info); const total = asObject(info?.total_token_usage);
+      if (total) takeRunningTotal(state, total, asObject(info?.last_token_usage), offset);
+      if (!state.accountId) waiting.push(...codexQuotaObservations(event, { machineId, accountId: null, model: state.model }));
+    }
+  });
+  return { state, versions, waiting };
+}
+
+// One response can be logged on two lines, a running total and then a per-response record. Where a scan ended between them,
+// the running total is a stored row; the record counts the same response, so that row goes.
+function removeCountedTotal(store: Store, sourceFile: string, line: RunningTotalLine, usage: JsonObject): void {
+  if (!line.last || usageFigures(line.last) !== usageFigures(usage)) return;
+  const id = `codex:delta:${line.sessionId}:${hashValue(JSON.stringify(line.total))}`;
+  const row = store.database.get<{ sourceOffset: number }>('SELECT sourceOffset FROM records WHERE id = ? AND machineId = ? AND sourceFile = ?',
+    [id, store.machineId, sourceFile]);
+  if (!row) return;
+  store.removeRecord(id);
+  store.markNotRecord({ vendor: 'codex', sourceFile, sourceOffset: row.sourceOffset });
+}
+
 export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.env, existingRecordIds?: ReadonlySet<string>): Promise<CodexScanSummary> {
   const summary: CodexScanSummary = { vendor: 'codex', filesSeen: 0, filesSkipped: 0, recordsAdded: 0, recordsUpdated: 0, unknownEvents: 0,
     unknownByKind: {}, unparsedLines: 0, cursorsAdvanced: 0, filesReRead: 0, versions: [], busyLogs: 0, readableHomes: 0 };
@@ -142,6 +178,12 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
       throw new Error(`Codex source cannot be read: ${root} (${(error as NodeJS.ErrnoException).code ?? 'unknown'})`);
     }
   }
+  // Before the files are read, so the right row of a moved file is a repaired one and not a new one. Again after them, for a
+  // wrong row that only a line of this scan can place.
+  const repair = (): void => {
+    for (const id of repairCodexRows(store, databaseTiers)) { summary.recordsUpdated += 1; updatedIds.add(id); }
+  };
+  repair();
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
   for (const file of [...new Set(files)].sort()) {
     summary.filesSeen += 1;
@@ -174,6 +216,7 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
     };
     let usableLength = 0;
     let readFailed = false;
+    let carried: CarriedState | undefined;
     try {
       cursor = store.getCursor(sourceFile);
       const olderReader = Boolean(cursor && compareReaderVersions(CODEX_READER_VERSION, cursor.readerVersion) > 0);
@@ -196,6 +239,7 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
           addLine(line.toString('utf8'));
           usableLength = offset + line.length + 1 - start;
         });
+        if (start > 0 && events.length > 0) carried = await carriedState(handle, start, buffer, store.machineId, databaseTiers);
       }
     } catch (error) {
       // A read that fails part-way skips the file and keeps its cursor, as a failed whole read did. Events are written
@@ -207,43 +251,37 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
     }
     if (readFailed) { summary.filesSkipped += 1; continue; }
     if (reset && cursor) summary.filesReRead += 1;
-    const hasPerResponse = events.some(({ event }) => codexKind(event) === 'token_usage_record');
-    let sessionId = 'unknown'; let parentSessionId: string | null = null; let projectKey: string | null = null;
-    let accountId: string | null = null; let model: string | null = null; let tier: StoreRecord['tier'] = 'standard';
-    let previousTotal: Record<string, number> | undefined;
+    const state = carried?.state ?? newCodexFileState();
+    const waiting = carried?.waiting ?? [];
+    let firstPerResponse = !state.hasPerResponse;
+    state.hasPerResponse ||= events.some(({ event }) => codexKind(event) === 'token_usage_record');
     const pendingObservations: QuotaObservation[] = [];
     for (const { event, offset } of events) {
       const value = asObject(event) ?? {}; const payload = asObject(value.payload) ?? {}; const kind = codexKind(event);
+      applyCodexStateLine(state, codexStateLine(event, kind), databaseTiers);
       if (kind === 'session_meta') {
-        sessionId = String(payload.session_id ?? payload.id ?? sessionId); parentSessionId = String(payload.parent_session_id ?? payload.forked_from_id ?? '') || null;
-        projectKey = typeof payload.cwd === 'string' ? hashValue(payload.cwd.replaceAll('\\', '/').replace(/^\/mnt\/([a-zA-Z])\//, '$1:/').toLowerCase()) : null;
-        accountId = typeof payload.creator_account_id === 'string' ? hashValue(payload.creator_account_id) : null;
-        if (accountId) {
-          for (const pending of pendingObservations.splice(0)) {
-            store.insertQuotaObservation(makeQuotaObservation({ vendor: pending.vendor, machineId: pending.machineId, accountId,
+        if (state.accountId) {
+          for (const pending of [...waiting.splice(0), ...pendingObservations.splice(0)]) {
+            store.insertQuotaObservation(makeQuotaObservation({ vendor: pending.vendor, machineId: pending.machineId, accountId: state.accountId,
               windowLabel: pending.windowLabel, windowMinutes: pending.windowMinutes, usedPercent: pending.usedPercent,
               resetsAt: pending.resetsAt, observedAt: pending.observedAt, scope: pending.scope, source: pending.source }));
           }
         }
-        const version = codexVersion(event); versions.add(version);
+        const version = codexVersion(event); versions.add(version); carried?.versions.add(version);
       }
-      if (kind === 'turn_context') { model = typeof payload.model === 'string' ? payload.model : model; if (typeof payload.cwd === 'string') projectKey = hashValue(payload.cwd.replaceAll('\\', '/').replace(/^\/mnt\/([a-zA-Z])\//, '$1:/').toLowerCase()); }
-      if (kind === 'event_msg/thread_settings_applied') { const settings = asObject(payload.thread_settings); model = typeof settings?.model === 'string' ? settings.model : model; tier = mapTier(settings?.service_tier); }
-      if (databaseTiers.has(sessionId) && tier === 'standard') tier = databaseTiers.get(sessionId) ?? tier;
+      const context = { machineId: store.machineId, sourceFile, sourceOffset: offset, sessionId: state.sessionId,
+        parentSessionId: state.parentSessionId, projectKey: state.projectKey, accountId: state.accountId, model: state.model, tier: state.tier };
       let record;
-      if (kind === 'token_usage_record') record = codexRecord(asObject(payload.usage) ?? {}, event, { machineId: store.machineId, sourceFile, sourceOffset: offset, sessionId, parentSessionId, projectKey, accountId, model, tier });
-      if (!hasPerResponse && kind === 'event_msg/token_count') {
-        const info = asObject(payload.info); const total = asObject(info?.total_token_usage); const last = asObject(info?.last_token_usage);
-        if (total) {
-          const keys = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
-          const delta = Object.fromEntries(keys.map((key) => {
-            const current = Number(total[key] ?? 0); const previous = Number(previousTotal?.[key] ?? 0);
-            return [key, current >= previous ? current - previous : current];
-          }));
-          const usage = previousTotal ? delta : last ?? total; const signature = hashValue(JSON.stringify(total));
-          record = codexRecord(usage, event, { machineId: store.machineId, sourceFile, sourceOffset: offset, sessionId, parentSessionId, projectKey, accountId, model, tier }, signature);
-          previousTotal = Object.fromEntries(keys.map((key) => [key, Number(total[key] ?? 0)]));
-        }
+      if (kind === 'token_usage_record') {
+        const usage = asObject(payload.usage) ?? {};
+        record = codexRecord(usage, event, context);
+        if (record && firstPerResponse && state.turnTotal) removeCountedTotal(store, sourceFile, state.turnTotal, usage);
+        firstPerResponse = false;
+      }
+      if (kind === 'event_msg/token_count') {
+        const info = asObject(payload.info); const total = asObject(info?.total_token_usage);
+        const usage = total && takeRunningTotal(state, total, asObject(info?.last_token_usage), offset);
+        if (usage && !state.hasPerResponse) record = codexRecord(usage, event, context, hashValue(JSON.stringify(total)));
       }
       if (record) {
         const result = store.upsertRecord(record);
@@ -253,11 +291,11 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
           updatedIds.add(record.id);
         }
       }
-      for (const observation of codexQuotaObservations(event, { machineId: store.machineId, accountId, model })) {
-        if (accountId) store.insertQuotaObservation(observation); else pendingObservations.push(observation);
+      for (const observation of codexQuotaObservations(event, { machineId: store.machineId, accountId: state.accountId, model: state.model })) {
+        if (state.accountId) store.insertQuotaObservation(observation); else pendingObservations.push(observation);
       }
       if (!knownCodexKind(kind)) { summary.unknownEvents += 1; summary.unknownByKind[kind] = (summary.unknownByKind[kind] ?? 0) + 1; }
-      store.insertRawEvent({ vendor: 'codex', sourceFile, sourceOffset: offset, sniffedVersion: [...versions].at(-1) ?? 'unknown',
+      store.insertRawEvent({ vendor: 'codex', sourceFile, sourceOffset: offset, sniffedVersion: [...(carried?.versions.size ? carried.versions : versions)].at(-1) ?? 'unknown',
         readerVersion: CODEX_READER_VERSION, eventKind: kind, becameRecord: Boolean(record), envelope: JSON.stringify(projectCodexEnvelope(event)) });
     }
     for (const observation of pendingObservations) store.insertQuotaObservation(observation);
@@ -265,6 +303,7 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
     store.putCursor({ sourceFile, size: details.size, mtime: details.mtimeMs, byteOffset, readerVersion: CODEX_READER_VERSION });
     if (!cursor || byteOffset !== cursor.byteOffset) summary.cursorsAdvanced += 1;
   }
+  repair();
   summary.versions = [...versions].sort();
   store.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('codexBusyLogs', ?)", [String(summary.busyLogs)]);
   return summary;

@@ -15,6 +15,9 @@ permissions:
   contents: read
   issues: write
 
+env:
+  AIPLANAUDIT_UPDATE_CHECK: 'off'
+
 jobs:
   readers:
     name: latest vendor reader check
@@ -32,7 +35,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Install latest vendor CLIs in the runner scratch prefix
-        run: npm install --ignore-scripts --prefix "$RUNNER_TEMP/vendor-clis" @anthropic-ai/claude-code@latest @openai/codex@latest
+        run: npm install --ignore-scripts --prefix "$RUNNER_TEMP/vendor-clis" @anthropic-ai/claude-code@2.1.325 @openai/codex@0.166.0
       - name: Check fixture baselines
         env:
           GITHUB_TOKEN: ${{ github.token }}

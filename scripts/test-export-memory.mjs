@@ -6,11 +6,14 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnEnv } from '../packages/cli/test/spawn-env.mjs';
 
 const parameters = JSON.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'real-shape-store.json'), 'utf8'));
-const BASE_FOUR_WEEK_HTML_SHA256 = '224a8f487adf3e7b9cb4377e749f43a05139b8fe3637f206d3d20392691aa302';
-// This is the UTC receipt. Measured report children name UTC so day grouping is independent of the parent zone.
-const BASE_FULL_REPORT_RECEIPT_ID = 'r-84669a19544e3f59c182569c';
+// Both digests are of the output with the price snapshot's id and date and every receipt id replaced, so a new snapshot
+// moves neither. The values replaced are read from the output itself.
+const BASE_FOUR_WEEK_HTML_STABLE_SHA256 = '7180f63086f4b53cfeeaf0744df525bf88aebb0f2a72c6a5a112741577850616';
+// The UTC receipt's printed body. Measured report children name UTC so day grouping is independent of the parent zone.
+const BASE_FULL_REPORT_RECEIPT_BODY_STABLE_SHA256 = '3a8496ae1e47617e5edfd4100088e2c7f64cf7f4dcc6dc728c68db4e247598a3';
 const started = process.hrtime.bigint();
 const root = await mkdtemp(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'aiplanaudit-memory-test-'));
 const scratchEnv = {
@@ -23,15 +26,31 @@ const scratchEnv = {
 };
 const figures = {};
 
+// The output with the snapshot's id, its date (a receipt prints none) and every receipt id replaced. Each must be there.
+function withoutSnapshot(text, { priceSnapshotId, priceSnapshotDate }) {
+  assert.match(priceSnapshotId, /^p-\d{4}$/, 'the output names no price snapshot');
+  assert.ok(text.includes(priceSnapshotId), `the output does not carry ${priceSnapshotId}`);
+  assert.match(text, /r-[0-9a-f]{24}/, 'the output carries no receipt id');
+  let stable = text.replaceAll(priceSnapshotId, 'p-<snapshot>').replace(/r-[0-9a-f]{24}/g, 'r-<receipt>');
+  if (priceSnapshotDate !== undefined) {
+    assert.match(priceSnapshotDate, /^\d{4}-\d{2}-\d{2}$/, 'the output gives no price snapshot date');
+    assert.ok(text.includes(priceSnapshotDate), `the output does not carry ${priceSnapshotDate}`);
+    stable = stable.replaceAll(priceSnapshotDate, '<snapshot date>');
+  }
+  return stable;
+}
+
+const stableDigest = (text, snapshot) => createHash('sha256').update(withoutSnapshot(text, snapshot)).digest('hex');
+
 function run(args, env = scratchEnv) {
-  const result = spawnSync(process.execPath, args, { encoding: 'utf8', env });
+  const result = spawnSync(process.execPath, args, { encoding: 'utf8', env: spawnEnv(env) });
   if (result.status !== 0) throw new Error(`${args.join(' ')} failed: ${result.stderr}`);
   return result.stdout;
 }
 
 function runAsync(args, env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, args, { env: spawnEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8');
@@ -74,7 +93,7 @@ async function measureTelemetryShow(fullStore) {
     ], {
       ...scratchEnv,
       AIPLANAUDIT_TEST_TELEMETRY_BASE_URL: baseUrl,
-      AIPLANAUDIT_TEST_FEED_BASE_URL: baseUrl,
+      AIPLANAUDIT_UPDATE_CHECK: 'off', // UC11: the update check is off, so no feed request lands on this counter.
       AIPLANAUDIT_TEST_PRICE_CHECK_BASE_URL: baseUrl,
     });
     assert.equal(result.exitCode, 0, result.stderr || `telemetry show measurement ended with ${result.signal}`);
@@ -111,8 +130,10 @@ async function measureReport(fullStore, mode) {
     ], {
       ...scratchEnv,
       TZ: 'UTC',
+      // The daily send runs in the measured process after its output: the opt-out keeps this a measure of the command alone.
+      DO_NOT_TRACK: '1',
       AIPLANAUDIT_TEST_TELEMETRY_BASE_URL: baseUrl,
-      AIPLANAUDIT_TEST_FEED_BASE_URL: baseUrl,
+      AIPLANAUDIT_UPDATE_CHECK: 'off', // UC11: the update check is off, so no feed request lands on this counter.
       AIPLANAUDIT_TEST_PRICE_CHECK_BASE_URL: baseUrl,
     });
     assert.equal(result.exitCode, 0, result.stderr || `${mode} measurement ended with ${result.signal}`);
@@ -120,8 +141,14 @@ async function measureReport(fullStore, mode) {
     assert.equal(measurement.exitCode, 0);
     assert.match(measurement.receiptId, /^r-[0-9a-f]{24}$/);
     assert.equal(requests, 0, `${mode} made ${requests} network requests`);
+    // The report stored its receipt in this copy of the store: print it from there.
+    const printed = run(['packages/cli/bin/aiplanaudit.js', 'receipt', measurement.receiptId, '--json', '--store', store],
+      { ...scratchEnv, TZ: 'UTC', DO_NOT_TRACK: '1' }).trim();
+    const receipt = JSON.parse(printed);
+    assert.equal(receipt.id, measurement.receiptId);
     return { peakMiB: measurement.peakMiB, wallSeconds: measurement.wallSeconds,
-      receiptId: measurement.receiptId, outputSha256: measurement.outputSha256 };
+      receiptId: measurement.receiptId, receiptBodyDigest: stableDigest(printed, { priceSnapshotId: receipt.priceSnapshotId }),
+      outputSha256: measurement.outputSha256 };
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
@@ -160,8 +187,10 @@ async function measureScan(fullStore) {
     ], {
       ...scratchEnv,
       TZ: 'UTC',
+      // The daily send runs in the measured process after its output: the opt-out keeps this a measure of the command alone.
+      DO_NOT_TRACK: '1',
       AIPLANAUDIT_TEST_TELEMETRY_BASE_URL: baseUrl,
-      AIPLANAUDIT_TEST_FEED_BASE_URL: baseUrl,
+      AIPLANAUDIT_UPDATE_CHECK: 'off', // UC11: the update check is off, so no feed request lands on this counter.
       AIPLANAUDIT_TEST_PRICE_CHECK_BASE_URL: baseUrl,
     });
     assert.equal(result.exitCode, 0, result.stderr || `scan measurement ended with ${result.signal}`);
@@ -211,6 +240,8 @@ async function measureWholeScan() {
   const homes = path.join(root, 'real-size-homes');
   const homesEnv = {
     ...scratchEnv, TZ: 'UTC',
+    // As above: the daily send would run in the measured process after its output.
+    DO_NOT_TRACK: '1',
     HOME: path.join(homes, 'home'), USERPROFILE: path.join(homes, 'home'), APPDATA: path.join(homes, 'appdata'),
     XDG_CONFIG_HOME: path.join(homes, 'xdg-config'), CLAUDE_CONFIG_DIR: path.join(homes, 'claude'),
     CODEX_HOME: path.join(homes, 'codex'),
@@ -237,7 +268,7 @@ async function measureWholeScan() {
       ], {
         ...homesEnv,
         AIPLANAUDIT_TEST_TELEMETRY_BASE_URL: baseUrl,
-        AIPLANAUDIT_TEST_FEED_BASE_URL: baseUrl,
+        AIPLANAUDIT_UPDATE_CHECK: 'off', // UC11: the update check is off, so no feed request lands on this counter.
         AIPLANAUDIT_TEST_PRICE_CHECK_BASE_URL: baseUrl,
       });
       assert.equal(result.exitCode, 0, result.stderr || `scan ${vendor ?? 'whole'} ended with ${result.signal}`);
@@ -336,14 +367,16 @@ try {
   process.stderr.write(`memory probe: report JSON ${reportJson.peakMiB.toFixed(2)} MiB\n`);
   assert.ok(reportJson.peakMiB <= 512,
     `report peak ${reportJson.peakMiB.toFixed(2)} MiB exceeds 512 MiB`);
-  assert.equal(reportJson.receiptId, BASE_FULL_REPORT_RECEIPT_ID, 'whole-store report JSON receipt changed');
+  assert.equal(reportJson.receiptBodyDigest, BASE_FULL_REPORT_RECEIPT_BODY_STABLE_SHA256, 'whole-store report JSON receipt changed');
 
   const reportTable = await measureReport(fullStore, 'report-table');
   Object.assign(figures, { reportTable });
   process.stderr.write(`memory probe: report table ${reportTable.peakMiB.toFixed(2)} MiB\n`);
   assert.ok(reportTable.peakMiB <= 512,
     `report peak ${reportTable.peakMiB.toFixed(2)} MiB exceeds 512 MiB`);
-  assert.equal(reportTable.receiptId, BASE_FULL_REPORT_RECEIPT_ID, 'whole-store report table receipt changed');
+  assert.equal(reportTable.receiptBodyDigest, BASE_FULL_REPORT_RECEIPT_BODY_STABLE_SHA256, 'whole-store report table receipt changed');
+  // A receipt's id also covers every record, which its printed body leaves out: the two runs must give one id.
+  assert.equal(reportTable.receiptId, reportJson.receiptId, 'the report JSON and table runs gave different receipt ids');
 
   const scan = await measureScan(fullStore);
   Object.assign(figures, { scan });
@@ -385,14 +418,15 @@ try {
   const streamedBytes = await readFile(streamedFile);
   const byteIdentical = streamedBytes.equals(await readFile(bufferedFile));
   assert.equal(byteIdentical, true, 'streamed HTML differs from the buffered HTML bytes');
-  const baseDigest = createHash('sha256').update(streamedBytes).digest('hex');
-  assert.equal(baseDigest, BASE_FOUR_WEEK_HTML_SHA256, 'streamed HTML differs from the starting HTML bytes');
-  const html = await readFile(streamedFile, 'utf8');
+  const html = streamedBytes.toString('utf8');
   const embeddedSource = /id="report-data">([\s\S]*?)<\/script>/.exec(html)?.[1];
   assert.ok(embeddedSource, 'streamed HTML has no embedded report');
   const embedded = JSON.parse(embeddedSource);
+  const baseDigest = stableDigest(html, { priceSnapshotId: embedded.coverage.priceSnapshotId,
+    priceSnapshotDate: String(embedded.coverage.priceSnapshotDate) });
+  assert.equal(baseDigest, BASE_FOUR_WEEK_HTML_STABLE_SHA256, 'streamed HTML differs from the starting HTML bytes');
   const cli = spawnSync(process.execPath, ['packages/cli/bin/aiplanaudit.js', 'report', '--by', 'day', '--json', '--no-scan', '--store', fixtureStore], {
-    encoding: 'utf8', env: scratchEnv,
+    encoding: 'utf8', env: spawnEnv(scratchEnv),
   });
   assert.equal(cli.status, 0, cli.stderr);
   const report = JSON.parse(cli.stdout);

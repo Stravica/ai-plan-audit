@@ -16,7 +16,7 @@ export interface UpdateDocument {
 }
 
 export async function updateResult(storeOverride: string | undefined, currentVersion: string): Promise<UpdateDocument> {
-  const result = await performUpdate({ ...(storeOverride ? { storeOverride } : {}), currentVersion, enabled: FEED_CHECK_ENABLED });
+  const result = await performUpdate({ ...(storeOverride ? { storeOverride } : {}), currentVersion, enabled: FEED_CHECK_ENABLED, environment: process.env });
   return { schema: 'aiplanaudit.update.v1', currentVersion, ...result, updatePath: 'npm' };
 }
 
@@ -25,9 +25,11 @@ export function formatNewerVersionNotice(version: string, notesUrl?: string): st
 }
 
 export function formatUpdate(result: UpdateDocument): string {
-  const candidates = result.wouldReparse.length === 0
-    ? 'This build did not check which raw events could be parsed again with newer parsing code.'
-    : result.wouldReparse.map((row) => `${row.vendor}: ${row.count} from ${row.fromReaderVersions.join(', ')} to ${row.targetReaderVersion}`).join('\n');
+  const candidates = !result.feed.feed
+    ? 'The release file was not read, so this command could not check which of your raw events newer readers could parse again.'
+    : result.wouldReparse.length === 0
+      ? 'None of your raw events need newer readers to be parsed again.'
+      : result.wouldReparse.map((row) => `${row.vendor}: ${row.count} from ${row.fromReaderVersions.join(', ')} to ${row.targetReaderVersion}`).join('\n');
   return [
     `Current version: ${result.currentVersion}`,
     `Feed: ${result.feed.detail}`,

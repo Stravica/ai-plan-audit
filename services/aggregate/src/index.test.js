@@ -1,10 +1,15 @@
+// The network guard first: this file reaches no non-loopback host, whichever runner starts it.
+import '../../../packages/cli/test/process-network-guard.mjs';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Miniflare } from 'miniflare';
+import { spawnEnv } from '../../../packages/cli/test/spawn-env.mjs';
 
 const serviceRoot = path.resolve('services', 'aggregate');
 const sourceFile = path.join(serviceRoot, 'src', 'index.js');
@@ -103,6 +108,8 @@ before(async () => {
     script,
     compatibilityDate: '2026-08-06',
     d1Databases: { DB: 'aggregate-test' },
+    // The deploy sets ACCEPTING to "true"; the T9 cases start their own Workers without it.
+    bindings: { ACCEPTING: 'true' },
   });
   database = await miniflare.getD1Database('DB');
   const migration = await optionalFile(migrationFile, 'SELECT 1;');
@@ -139,9 +146,9 @@ test('POST upserts one payload per install id and calendar day', async () => {
   assert.deepEqual(Object.keys(stored).sort(), ['calendar_day', 'install_id', 'payload']);
   assert.doesNotMatch(JSON.stringify(stored), /T\d{2}:|city|region|latitude|longitude|timezone/i);
   const columns = await database.prepare('PRAGMA table_info(daily_payloads)').all();
-  assert.deepEqual(columns.results.map((column) => column.name), ['install_id', 'calendar_day', 'payload']);
+  assert.deepEqual(columns.results.map((column) => column.name).sort(), ['calendar_day', 'install_id', 'payload', 'received_day']);
   const indexes = await database.prepare('PRAGMA index_list(daily_payloads)').all();
-  assert.ok(indexes.results.some((index) => index.name === 'daily_payloads_by_day'));
+  assert.equal(indexes.results.some((index) => index.name === 'daily_payloads_by_day'), false, 'the migration still creates daily_payloads_by_day');
 });
 
 test('POST keeps different client calendar days and replays one day as an upsert', async () => {
@@ -298,85 +305,15 @@ test('POST bounds request bodies and telemetry arrays', async () => {
   assert.deepEqual(arrayRow, { count: 0 });
 });
 
-test('scheduled publish hides 19 contributors and shows 20 distinct contributors', async () => {
-  await database.exec('DELETE FROM daily_payloads; DELETE FROM published_documents;');
+test('S2: the scheduled handler publishes nothing and no public read route or published table exists', async () => {
+  const worker = await miniflare.getWorker();
   for (let index = 0; index < 20; index += 1) {
-    const models = [{ vendor: 'codex', model: 'shown-model', tokenBucket: '10k-100k', apiUsdBucket: '1-10' }];
-    if (index < 19) models.push({ vendor: 'codex', model: 'hidden-model', tokenBucket: '<10k', apiUsdBucket: '<1' });
-    assert.equal((await post(payload(`install-publish-${index}`, { models }))).status, 202);
+    assert.equal((await post(payload(`install-no-publish-${index}`))).status, 202);
   }
-  const worker = await miniflare.getWorker();
-  await worker.scheduled({ scheduledTime: Date.now() + 86_400_000, cron: '0 3 * * *' });
-  const response = await fetch(new URL('/aggregate/daily.json', baseUrl));
-  assert.equal(response.status, 200);
-  const document = await response.json();
-  assert.equal(document.schema, 'aiplanaudit.aggregate-daily.v1');
-  assert.ok(document.cells.some((cell) => cell.model === 'shown-model' && cell.contributors === 20));
-  assert.equal(document.cells.some((cell) => cell.model === 'hidden-model'), false);
-  assert.deepEqual([...new Set(document.cells.map((cell) => cell.field))].sort(), [
-    'apiUsdBucket', 'cliVersion', 'daysHistoryHeld', 'osFamily', 'tokenBucket',
-    'tokensPerPercentBucket', 'vendorsPresent',
-  ]);
-  assert.doesNotMatch(JSON.stringify(document), /install-publish|installId/);
-});
-
-test('scheduled publish selects the latest complete UTC day', async () => {
-  await database.exec('DELETE FROM daily_payloads; DELETE FROM published_documents;');
-  const insert = database.prepare(`
-    INSERT INTO daily_payloads (install_id, calendar_day, payload)
-    VALUES (?, ?, ?)
-  `);
-  for (let index = 0; index < 25; index += 1) {
-    const installId = `install-complete-day-${index}`;
-    await insert.bind(installId, '2026-01-01', JSON.stringify(payload(installId))).run();
-  }
-  await insert.bind('install-partial-day', '2026-01-02', JSON.stringify(payload('install-partial-day'))).run();
-
-  const worker = await miniflare.getWorker();
-  await worker.scheduled({ scheduledTime: Date.UTC(2026, 0, 2, 3), cron: '0 3 * * *' });
-  const response = await fetch(new URL('/aggregate/daily.json', baseUrl));
-  assert.equal(response.status, 200);
-  const document = await response.json();
-  assert.equal(document.calendarDay, '2026-01-01');
-  assert.ok(document.cells.some((cell) => cell.field === 'cliVersion' && cell.contributors === 25));
-});
-
-test('scheduled publish uses complementary suppression and keeps complete partitions', async () => {
-  await database.exec('DELETE FROM daily_payloads; DELETE FROM published_documents;');
-  for (let index = 0; index < 21; index += 1) {
-    assert.equal((await post(payload(`install-complement-${index}`, {
-      cliVersion: '9.9.9',
-      osFamily: index < 20 ? 'linux' : 'darwin',
-    }))).status, 202);
-  }
-  const worker = await miniflare.getWorker();
-  await worker.scheduled({ scheduledTime: Date.now() + 86_400_000, cron: '0 3 * * *' });
-  const suppressedResponse = await fetch(new URL('/aggregate/daily.json', baseUrl));
-  assert.equal(suppressedResponse.status, 200);
-  const suppressedDocument = await suppressedResponse.json();
-  const publishedCounts = [...new Set(suppressedDocument.cells.map((cell) => cell.contributors))].sort((left, right) => left - right);
-  const unsafeDifferences = publishedCounts.flatMap((left, index) => publishedCounts
-    .slice(index + 1)
-    .map((right) => right - left)
-    .filter((difference) => difference > 0 && difference < 20));
-  assert.deepEqual(unsafeDifferences, []);
-  assert.equal(suppressedDocument.cells.some((cell) => cell.field === 'osFamily'), false);
-
-  await database.exec('DELETE FROM daily_payloads; DELETE FROM published_documents;');
-  for (let index = 0; index < 40; index += 1) {
-    assert.equal((await post(payload(`install-complete-${index}`, {
-      cliVersion: '9.9.9',
-      osFamily: index < 20 ? 'linux' : 'darwin',
-    }))).status, 202);
-  }
-  await worker.scheduled({ scheduledTime: Date.now() + 86_400_000, cron: '0 3 * * *' });
-  const completeResponse = await fetch(new URL('/aggregate/daily.json', baseUrl));
-  assert.equal(completeResponse.status, 200);
-  const completeDocument = await completeResponse.json();
-  assert.deepEqual(completeDocument.cells
-    .filter((cell) => cell.field === 'osFamily')
-    .map((cell) => [cell.bucket, cell.contributors])
-    .sort(), [['darwin', 20], ['linux', 20]]);
+  await worker.scheduled({ scheduledTime: Date.now() + 86_400_000, cron: '17 3 * * *' });
+  assert.equal((await fetch(new URL('/aggregate/daily.json', baseUrl))).status, 404);
+  const tables = await database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'published_documents'").all();
+  assert.deepEqual(tables.results, [], 'the migration still creates published_documents');
 });
 
 test('responses on accepted and refused paths have closed CORS and no cookie', async () => {
@@ -390,25 +327,337 @@ test('responses on accepted and refused paths have closed CORS and no cookie', a
   }
 });
 
-test('unknown routes and methods are refused and configuration names only the intended route', async () => {
+test('unknown routes and methods are refused', async () => {
   assert.equal((await fetch(new URL('/unknown', baseUrl))).status, 404);
   assert.equal((await fetch(new URL('/api/v1/aggregate', baseUrl))).status, 404);
   assert.equal((await fetch(new URL('/aggregate/daily.json', baseUrl), { method: 'POST' })).status, 404);
-  const config = await readFile(configFile, 'utf8');
-  assert.match(config, /pattern = "aiplanaudit\.app\/api\/v1\/\*"/);
-  assert.match(config, /pattern = "aiplanaudit\.app\/aggregate\/daily\.json"/);
-  assert.equal([...config.matchAll(/pattern = /g)].length, 2);
 });
 
-test('worker configuration disables observability and logpush and uses placeholders', async () => {
-  const config = await readFile(configFile, 'utf8');
-  assert.match(config, /name = "aiplanaudit-aggregate"/);
-  assert.match(config, /database_id = "00000000-0000-0000-0000-000000000000"/);
-  assert.match(config, /crons = \["0 3 \* \* \*"\]/);
-  assert.match(config, /logpush = false/);
-  assert.match(config, /\[observability\][\s\S]*?enabled = false/);
-  assert.match(config, /\[observability\.logs\][\s\S]*?enabled = false[\s\S]*?invocation_logs = false/);
-  assert.match(config, /\[observability\.traces\][\s\S]*?enabled = false/);
-  assert.match(config, /\[observability\.issues\][\s\S]*?enabled = false/);
-  assert.doesNotMatch(config, /account_id|api_token|tail_consumers/);
+// T8: every payload `telemetry show --json` builds, through the CLI entry point, on the shipped reader fixtures.
+const cliBin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
+const fixtureRoot = path.resolve('packages', 'engine', 'src', 'readers');
+const fixtureHomes = {
+  claude: ['2.1.319', '2.1.325', '2.1.325-subagent'],
+  codex: ['0.152.0', '0.153.4', '0.166.0'],
+  cursor: ['3.30.14'],
+};
+
+function cursorHome(home) {
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'Cursor');
+  if (process.platform === 'win32') return path.join(home, 'appdata', 'Cursor');
+  return path.join(home, 'xdg-config', 'Cursor');
+}
+
+async function fixturePayloads(root, name, homes) {
+  const home = path.join(root, name);
+  await mkdir(home, { recursive: true });
+  if (homes.claude) await cp(path.join(fixtureRoot, 'claude', 'fixtures', homes.claude, 'home'), path.join(home, 'claude'), { recursive: true });
+  if (homes.codex) await cp(path.join(fixtureRoot, 'codex', 'fixtures', homes.codex, 'home'), path.join(home, 'codex'), { recursive: true });
+  if (homes.cursor) await cp(path.join(fixtureRoot, 'cursor', 'fixtures', homes.cursor, 'home'), cursorHome(home), { recursive: true });
+  const environment = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'appdata'),
+    XDG_CONFIG_HOME: path.join(home, 'xdg-config'), XDG_DATA_HOME: path.join(home, 'xdg-data'),
+    CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'),
+    AIPLANAUDIT_HOME: path.join(home, 'store') };
+  delete environment.DO_NOT_TRACK;
+  delete environment.AIPLANAUDIT_TELEMETRY;
+  const runCli = (args) => spawnSync(process.execPath, [cliBin, ...args], { encoding: 'utf8', env: spawnEnv(environment) });
+  const scan = runCli(['scan', '--json']);
+  assert.equal(scan.status, 0, `${name}: scan: ${scan.stderr}`);
+  const shown = runCli(['telemetry', 'show', '--json']);
+  assert.equal(shown.status, 0, `${name}: telemetry show: ${shown.stderr}`);
+  const parsed = JSON.parse(shown.stdout);
+  return (Array.isArray(parsed) ? parsed : [parsed]).map((document) => ({ name, body: JSON.stringify(document) }));
+}
+
+test('T8: every payload telemetry show --json builds on the shipped fixtures is accepted and stored as its projection, with no header or IP', async () => {
+  const root = await mkdtemp(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'aiplanaudit-aggregate-'));
+  try {
+    const built = [];
+    for (const [vendor, versions] of Object.entries(fixtureHomes)) {
+      for (const version of versions) built.push(...await fixturePayloads(root, `${vendor}-${version}`, { [vendor]: version }));
+    }
+    built.push(...await fixturePayloads(root, 'all-vendors', { claude: '2.1.325', codex: '0.166.0', cursor: '3.30.14' }));
+    assert.ok(built.length >= 8, `only ${built.length} payloads were built`);
+    await database.exec('DELETE FROM daily_payloads;');
+    const identifying = { 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '203.0.113.8', 'x-real-ip': '203.0.113.9',
+      cookie: 'synthetic-cookie=1', 'user-agent': 'synthetic-agent/1.0' };
+    for (const { name, body } of built) {
+      const response = await fetch(new URL('/api/v1/aggregate', baseUrl), {
+        method: 'POST', headers: { 'content-type': 'application/json', ...identifying }, body,
+      });
+      assert.equal(response.status, 202, `${name}: the service refused the payload telemetry show built`);
+      const sent = JSON.parse(body);
+      const row = await database.prepare('SELECT * FROM daily_payloads WHERE install_id = ? AND calendar_day = ?')
+        .bind(sent.installId, sent.calendarDay).first();
+      assert.ok(row, `${name}: no stored row`);
+      const stored = JSON.parse(row.payload);
+      assert.deepEqual(Object.keys(stored).sort(), Object.keys(sent).sort(), `${name}: the stored payload is not the projection`);
+      assert.deepEqual(stored, sent, `${name}: the stored payload differs from the validated fields sent`);
+      const everything = JSON.stringify(row);
+      for (const value of Object.values(identifying)) assert.equal(everything.includes(value), false, `${name}: the row holds ${value}`);
+      assert.doesNotMatch(everything, /synthetic-agent|synthetic-cookie|203\.0\.113/);
+    }
+    const oversized = sizedPayloadBody('install-t8-oversized', maxRequestBytes + 1);
+    assert.equal((await fetch(new URL('/api/v1/aggregate', baseUrl), { method: 'POST', headers: { 'content-type': 'application/json' }, body: oversized })).status, 413);
+    const extraKey = { ...JSON.parse(built[0].body), country: 'synthetic' };
+    assert.equal((await post(extraKey)).status, 400);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// T9: a second Worker per case, with ACCEPTING as given, so the main Worker's binding is untouched.
+async function withWorker(bindings, migrate, run) {
+  const worker = new Miniflare({
+    modules: true,
+    script: await optionalFile(sourceFile, missingWorker),
+    compatibilityDate: '2026-08-06',
+    d1Databases: { DB: `aggregate-t9-${Math.random().toString(16).slice(2)}` },
+    bindings,
+  });
+  try {
+    const db = await worker.getD1Database('DB');
+    if (migrate) await db.exec(await optionalFile(migrationFile, 'SELECT 1;'));
+    await run(worker, db);
+  } finally {
+    await worker.dispose();
+  }
+}
+
+async function postTo(worker, body) {
+  return worker.dispatchFetch('http://aggregate.invalid/api/v1/aggregate', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+}
+
+test('T9: with ACCEPTING not "true" the service answers 503 with no body before any D1 statement', async () => {
+  for (const [name, bindings] of [['absent', {}], ['false', { ACCEPTING: 'false' }], ['TRUE', { ACCEPTING: 'TRUE' }], ['yes', { ACCEPTING: 'yes' }]]) {
+    // No migration: any statement fails, so a 503 here was answered before any D1 statement.
+    await withWorker(bindings, false, async (worker) => {
+      const response = await postTo(worker, payload(`install-t9-unmigrated-${name}`));
+      assert.equal(response.status, 503, `ACCEPTING ${name}: answered ${response.status} on a database where any statement fails`);
+      assert.equal(await response.text(), '', `ACCEPTING ${name}: the 503 carried a body`);
+    });
+    await withWorker(bindings, true, async (worker, db) => {
+      const response = await postTo(worker, payload(`install-t9-migrated-${name}`));
+      assert.equal(response.status, 503, `ACCEPTING ${name}: answered ${response.status}`);
+      const row = await db.prepare('SELECT COUNT(*) AS count FROM daily_payloads').first();
+      assert.deepEqual(row, { count: 0 }, `ACCEPTING ${name}: a row was written`);
+    });
+  }
+});
+
+test('T9: with ACCEPTING "true" and D1 failing, the service answers 5xx', async () => {
+  await withWorker({ ACCEPTING: 'true' }, false, async (worker) => {
+    const response = await postTo(worker, payload('install-t9-d1-failing'));
+    assert.ok(response.status >= 500 && response.status <= 599, `answered ${response.status} with D1 failing`);
+    await response.arrayBuffer();
+  });
+});
+
+// T12: 13 calendar months before today in UTC. A day of month the earlier month lacks (29 to 31) has two readings,
+// clamped to that month's end or carried into the next; there the test keeps only rows clear of both.
+function retentionDays(now = new Date()) {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+  const iso = (time) => new Date(time).toISOString().slice(0, 10);
+  const lastOfTarget = new Date(Date.UTC(year, month - 13 + 1, 0)).getUTCDate();
+  const clamped = Date.UTC(year, month - 13, Math.min(day, lastOfTarget));
+  const carried = Date.UTC(year, month - 13, day);
+  return {
+    today: iso(now.getTime()),
+    twelveMonths: iso(Date.UTC(year, month - 12, Math.min(day, 28))),
+    boundary: iso(carried),
+    dayBefore: iso(clamped - 86_400_000),
+    threeYears: iso(Date.UTC(year - 3, month, 1)),
+  };
+}
+
+async function insertRow(db, installId, calendarDay) {
+  const columns = (await db.prepare('PRAGMA table_info(daily_payloads)').all()).results.map((column) => column.name);
+  const body = JSON.stringify(payload(installId, { calendarDay }));
+  if (columns.includes('received_day')) {
+    await db.prepare('INSERT INTO daily_payloads (install_id, calendar_day, payload, received_day) VALUES (?, ?, ?, ?)')
+      .bind(installId, calendarDay, body, calendarDay).run();
+  } else {
+    await db.prepare('INSERT INTO daily_payloads (install_id, calendar_day, payload) VALUES (?, ?, ?)')
+      .bind(installId, calendarDay, body).run();
+  }
+}
+
+test('T12: the scheduled handler deletes every row more than 13 months before today in UTC and no other row', async () => {
+  await database.exec('DELETE FROM daily_payloads;');
+  const days = retentionDays();
+  const rows = [
+    ['retention-today', days.today], ['retention-twelve-months', days.twelveMonths], ['retention-boundary', days.boundary],
+    ['retention-day-before', days.dayBefore], ['retention-three-years', days.threeYears],
+  ];
+  for (const [label, calendarDay] of rows) await insertRow(database, syntheticInstallId(label), calendarDay);
+  const worker = await miniflare.getWorker();
+  await worker.scheduled({ scheduledTime: Date.now(), cron: '17 3 * * *' });
+  const left = await database.prepare('SELECT calendar_day FROM daily_payloads ORDER BY calendar_day').all();
+  assert.deepEqual(left.results.map((row) => row.calendar_day), [days.boundary, days.twelveMonths, days.today],
+    `rows left after the scheduled run, 13 months before ${days.today} read as ${days.boundary}`);
+});
+
+test('T14: the service sets the received day itself, in UTC, and the runbook delete by received day removes exactly those rows', async () => {
+  await database.exec('DELETE FROM daily_payloads;');
+  const today = utcCalendarDay(0);
+  const installId = syntheticInstallId('install-received-day');
+  assert.equal((await post(payload(installId, { calendarDay: utcCalendarDay(-1) }))).status, 202);
+  const columns = (await database.prepare('PRAGMA table_info(daily_payloads)').all()).results.map((column) => column.name);
+  assert.ok(columns.includes('received_day'), `daily_payloads has no received_day column: ${columns.join(', ')}`);
+  const stored = await database.prepare('SELECT received_day FROM daily_payloads WHERE install_id = ?').bind(installId).first();
+  assert.equal(stored.received_day, today);
+  for (const key of ['receivedDay', 'received_day']) {
+    assert.equal((await post(payload(syntheticInstallId(`install-sends-${key}`), { [key]: utcCalendarDay(-2) }))).status, 400);
+  }
+  // Flood days and one kept day, as the runbook finds them; with ACCEPTING false the service takes no new rows.
+  for (const [label, receivedDay] of [['flood-a', utcCalendarDay(-3)], ['flood-b', utcCalendarDay(-3)], ['flood-c', utcCalendarDay(-2)], ['kept', utcCalendarDay(-4)]]) {
+    await database.prepare('INSERT INTO daily_payloads (install_id, calendar_day, payload, received_day) VALUES (?, ?, ?, ?)')
+      .bind(syntheticInstallId(`install-${label}`), utcCalendarDay(-5), JSON.stringify(payload(`install-${label}`)), receivedDay).run();
+  }
+  await withWorker({ ACCEPTING: 'false' }, false, async (worker) => {
+    assert.equal((await postTo(worker, payload('install-during-recovery'))).status, 503);
+  });
+  const deleted = await database.prepare('DELETE FROM daily_payloads WHERE received_day IN (?, ?)')
+    .bind(utcCalendarDay(-3), utcCalendarDay(-2)).run();
+  assert.equal(deleted.meta.changes, 3);
+  const left = await database.prepare('SELECT received_day FROM daily_payloads ORDER BY received_day').all();
+  assert.deepEqual(left.results.map((row) => row.received_day), [utcCalendarDay(-4), today]);
+});
+
+// The real wrangler.toml, parsed: tables, arrays of tables, and string, boolean, number, array and inline-table values.
+function parseToml(text) {
+  const root = {};
+  let current = root;
+  const lines = text.split(/\r?\n/);
+  const descend = (keys, arrayTable) => {
+    let target = root;
+    keys.forEach((key, index) => {
+      const last = index === keys.length - 1;
+      if (last && arrayTable) {
+        target[key] ??= [];
+        target[key].push({});
+        target = target[key].at(-1);
+      } else {
+        target[key] ??= {};
+        target = Array.isArray(target[key]) ? target[key].at(-1) : target[key];
+      }
+    });
+    return target;
+  };
+  const splitKey = (key) => key.split('.').map((part) => part.trim().replace(/^"(.*)"$/, '$1'));
+  const parseValue = (source) => {
+    let at = 0;
+    const space = () => { while (at < source.length && /[\s]/.test(source[at])) at += 1; };
+    const value = () => {
+      space();
+      const char = source[at];
+      if (char === '"') {
+        const end = source.indexOf('"', at + 1);
+        const result = source.slice(at + 1, end);
+        at = end + 1;
+        return result;
+      }
+      if (char === '[') {
+        at += 1;
+        const items = [];
+        for (;;) {
+          space();
+          if (source[at] === ']') { at += 1; return items; }
+          items.push(value());
+          space();
+          if (source[at] === ',') at += 1;
+        }
+      }
+      if (char === '{') {
+        at += 1;
+        const table = {};
+        for (;;) {
+          space();
+          if (source[at] === '}') { at += 1; return table; }
+          const equals = source.indexOf('=', at);
+          const keys = splitKey(source.slice(at, equals).trim());
+          at = equals + 1;
+          let target = table;
+          for (const key of keys.slice(0, -1)) target = (target[key] ??= {});
+          target[keys.at(-1)] = value();
+          space();
+          if (source[at] === ',') at += 1;
+        }
+      }
+      const match = /^(true|false|-?\d+(?:\.\d+)?)/.exec(source.slice(at));
+      assert.ok(match, `unsupported TOML value: ${source.slice(at, at + 40)}`);
+      at += match[0].length;
+      return match[0] === 'true' ? true : match[0] === 'false' ? false : Number(match[0]);
+    };
+    return value();
+  };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].replace(/\s+#.*$/, '').trim();
+    if (line === '' || line.startsWith('#')) continue;
+    const arrayTable = /^\[\[(.+)\]\]$/.exec(line);
+    const table = /^\[(.+)\]$/.exec(line);
+    if (arrayTable) { current = descend(splitKey(arrayTable[1]), true); continue; }
+    if (table) { current = descend(splitKey(table[1]), false); continue; }
+    const equals = line.indexOf('=');
+    let source = line.slice(equals + 1).trim();
+    const opens = (value) => (value.match(/[[{]/g) ?? []).length - (value.match(/[\]}]/g) ?? []).length;
+    while (opens(source) > 0 && index + 1 < lines.length) {
+      index += 1;
+      source += ` ${lines[index].replace(/\s+#.*$/, '').trim()}`;
+    }
+    const keys = splitKey(line.slice(0, equals).trim());
+    let target = current;
+    for (const key of keys.slice(0, -1)) target = (target[key] ??= {});
+    target[keys.at(-1)] = parseValue(source);
+  }
+  return root;
+}
+
+const placeholderId = '00000000-0000-0000-0000-000000000000';
+
+function assertObservabilityOff(block, where) {
+  assert.ok(block, `${where}: no observability block`);
+  assert.equal(block.enabled, false, `${where}: observability.enabled`);
+  assert.equal(block.logs?.enabled, false, `${where}: observability.logs.enabled`);
+  assert.equal(block.logs?.invocation_logs, false, `${where}: observability.logs.invocation_logs`);
+  assert.equal(block.traces?.enabled, false, `${where}: observability.traces.enabled`);
+  assert.equal(block.issues?.enabled, false, `${where}: observability.issues.enabled`);
+}
+
+test('S1 config: no routes, workers_dev on, and the top level and [env.preview] each with their own D1 database, ACCEPTING "false" and the cron', async () => {
+  const config = parseToml(await readFile(configFile, 'utf8'));
+  const preview = config.env?.preview;
+  assert.ok(preview, 'wrangler.toml has no [env.preview]');
+  assert.equal(config.name, 'aiplanaudit-aggregate');
+  assert.equal(config.routes, undefined, 'the top level still has routes');
+  assert.equal(config.route, undefined, 'the top level still has a route');
+  assert.equal(preview.routes, undefined, '[env.preview] has routes');
+  assert.equal(preview.route, undefined, '[env.preview] has a route');
+  assert.equal(config.workers_dev, true);
+  assert.notEqual(preview.workers_dev, false, '[env.preview] turns workers_dev off');
+  assert.deepEqual(config.d1_databases, [{ binding: 'DB', database_name: 'aiplanaudit-aggregate', database_id: placeholderId }]);
+  assert.deepEqual(preview.d1_databases, [{ binding: 'DB', database_name: 'aiplanaudit-aggregate-preview', database_id: placeholderId }]);
+  assert.equal(config.vars?.ACCEPTING, 'false');
+  assert.equal(preview.vars?.ACCEPTING, 'false');
+  assert.deepEqual(config.triggers?.crons, ['17 3 * * *']);
+  assert.deepEqual(preview.triggers?.crons, ['17 3 * * *']);
+});
+
+test('S1 config: observability and logpush are off at the top level and in [env.preview], with no account, token or tail consumer', async () => {
+  const text = await readFile(configFile, 'utf8');
+  const config = parseToml(text);
+  const preview = config.env?.preview;
+  assert.ok(preview, 'wrangler.toml has no [env.preview]');
+  assert.equal(config.logpush, false);
+  assert.equal(preview.logpush, false, '[env.preview] logpush');
+  assertObservabilityOff(config.observability, 'top level');
+  assertObservabilityOff(preview.observability, '[env.preview]');
+  for (const key of ['account_id', 'api_token', 'tail_consumers']) {
+    assert.equal(config[key], undefined, `top level ${key}`);
+    assert.equal(preview[key], undefined, `[env.preview] ${key}`);
+  }
 });

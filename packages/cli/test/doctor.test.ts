@@ -7,8 +7,10 @@ import * as doctorModule from '../src/verbs/doctor.js';
 import { makeReceipt } from '../../engine/src/receipts/index.js';
 import { buildReport, readReportData } from '../../engine/src/report.js';
 import { countCaptureFailure } from '../../engine/src/statusline/index.js';
+import { priceSnapshot } from '../../engine/src/prices/index.js';
 import { acquireStoreLock, openStore } from '../../engine/src/store/index.js';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 
@@ -18,8 +20,8 @@ function run(args: string[], root: string, environment: NodeJS.ProcessEnv = {}) 
   const codex = path.join(root, 'codex');
   return spawnSync(process.execPath, [bin, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
-      CODEX_HOME: codex, AIPLANAUDIT_HOME: store, ...environment },
+    env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
+      CODEX_HOME: codex, AIPLANAUDIT_HOME: store, ...environment }),
   });
 }
 
@@ -37,7 +39,8 @@ async function seedWarningStore(root: string): Promise<void> {
 test('doctor text and JSON include every diagnostic line', async () => {
   await withTempFolder(async (root) => {
     await seedWarningStore(root);
-    const json = run(['doctor', '--json'], root);
+    // UC5: the opt-out is set for this child, so doctor reports the off detail that names the variable (U-17).
+    const json = run(['doctor', '--json'], root, { AIPLANAUDIT_UPDATE_CHECK: 'off' });
     assert.equal(json.status, 0, json.stderr);
     assert.equal(json.stderr, '');
     const document = JSON.parse(json.stdout) as Record<string, unknown> & {
@@ -49,11 +52,13 @@ test('doctor text and JSON include every diagnostic line', async () => {
     assert.equal(document.schema, 'aiplanaudit.doctor.v1');
     assert.equal(document.store.integrityCheck, 'ok');
     assert.ok(document.store.sizeBytes > 0);
-    assert.equal(document.priceSnapshot.id, 'p-0002');
-    assert.equal(document.priceSnapshot.retrievedAt, '2026-11-14');
+    assert.equal(document.priceSnapshot.id, priceSnapshot.snapshotId);
+    // The date is the snapshot's own and a real day, never one fixed here.
+    assert.equal(document.priceSnapshot.retrievedAt, priceSnapshot.retrievedAt);
+    assert.equal(new Date(`${document.priceSnapshot.retrievedAt}T00:00:00.000Z`).toISOString().slice(0, 10), document.priceSnapshot.retrievedAt);
     assert.ok(Number.isInteger(document.priceSnapshot.ageDays));
     assert.deepEqual(document.feed, { status: 'disabled', feed: null,
-      detail: 'Update checks are off in this build.', exitCode: 0 });
+      detail: 'AIPLANAUDIT_UPDATE_CHECK has turned update checks off.', exitCode: 0 });
     assert.ok(document.findings.some((finding) => finding.kind === 'unknownEvents' && finding.severity === 'warn'));
     assert.ok(document.findings.some((finding) => finding.kind === 'unparsedLines' && finding.severity === 'warn'));
     assert.ok(document.findings.some((finding) => finding.kind === 'captureFailure' && finding.severity === 'warn'));
@@ -67,6 +72,14 @@ test('doctor text and JSON include every diagnostic line', async () => {
     }
     assert.match(text.stdout, /nativeDriverUnavailable=1/);
     assert.match(text.stdout, /; latest quota observation from any source /);
+  });
+});
+
+test('SC1: doctor --json names the p-0003 price snapshot', async () => {
+  await withTempFolder(async (root) => {
+    const result = run(['doctor', '--json'], root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal((JSON.parse(result.stdout) as { priceSnapshot: { id: string } }).priceSnapshot.id, 'p-0003');
   });
 });
 
@@ -84,7 +97,7 @@ test('doctor text uses the singular for a count of one and the plural above one'
       failedCopies: count, ambiguousTimes: count, unknownExtraHeaders: count, nonBlankOptionalCells: count, tokenMismatches: count,
       paths: Array.from({ length: count }, (_, index) => ({ path: `cursor-${index}`, status: 'found', verification: 'specified' })) }],
     priceSnapshot: { id: 'p-0002', retrievedAt: '2026-11-14', ageDays: count },
-    feed: { status: 'disabled', feed: null, detail: 'Update checks are off in this build.', exitCode: 0 },
+    feed: { status: 'disabled', feed: null, detail: 'AIPLANAUDIT_UPDATE_CHECK has turned update checks off.', exitCode: 0 },
     findings: [],
   }) as unknown as Parameters<typeof formatDoctor>[0];
   const one = formatDoctor(result(1));

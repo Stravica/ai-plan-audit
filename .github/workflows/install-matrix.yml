@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
 
+env:
+  AIPLANAUDIT_UPDATE_CHECK: 'off'
+
 jobs:
   install:
     name: ${{ matrix.platform.label }} node ${{ matrix.node }}

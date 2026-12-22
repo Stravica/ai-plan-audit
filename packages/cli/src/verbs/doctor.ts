@@ -209,7 +209,7 @@ export async function doctorResult(
       paths: locations.filter((row) => row.vendor === vendor).map((row) => ({ path: row.path, status: row.status ?? 'missing', verification: row.verification })),
     })),
     priceSnapshot: price,
-    feed: await feedCheck({ currentVersion: await readPackageVersion(), enabled: FEED_CHECK_ENABLED }),
+    feed: await feedCheck({ currentVersion: await readPackageVersion(), enabled: FEED_CHECK_ENABLED, environment: process.env }),
     leftoverCopies: inspectVendorCopies(resolveOwnFolders(store).data),
     findings: [],
   };

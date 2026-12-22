@@ -1,6 +1,6 @@
 import { coverageLine, type ReportOptions } from '../../engine/src/report.js';
 import { renderRootHelp, renderVerbHelp } from './help.js';
-import { isOrdinaryTelemetryCommand, parseArgv, UsageError } from './parser.js';
+import { isOrdinaryTelemetryCommand, parseArgv, type ParsedCommand, UsageError } from './parser.js';
 import { doctorMeetsFailOn, doctorResult, formatDoctor } from './verbs/doctor.js';
 import { formatReportCsv, formatReportNdjson, formatReportTable, reportResult } from './verbs/report.js';
 import { executeScan, scanLines } from './verbs/scan.js';
@@ -24,18 +24,19 @@ import { FEED_CHECK_ENABLED, maybeRunDailyUpdateCheck } from '../../engine/src/u
 import { formatNewerVersionNotice, formatUpdate, updateResult } from './verbs/update.js';
 import { writeSync } from 'node:fs';
 import { setVendorCopyNoticeListener, WasmStoreTooLargeError, WasmStoreWalError } from '../../engine/src/store/index.js';
-import { maybeSendDailyTelemetry } from '../../engine/src/telemetry/index.js';
+import { firstRunNoticeShown, maybeSendDailyTelemetry } from '../../engine/src/telemetry/index.js';
 
 const print = (value: string): void => { process.stdout.write(`${value}\n`); };
 const warn = (value: string): void => { process.stderr.write(`${value}\n`); };
 
-// The clean-up's notices, each said once per run on stderr and never through --quiet. Written synchronously, so a line from
+// The clean-up's notices, each said once per run (a copy left behind once per folder) on stderr and never through --quiet. Written synchronously, so a line from
 // the Ctrl-C or SIGTERM path is out before the signal ends the process.
 const listenForVendorCopyNotices = (): void => {
   const said = new Set<string>();
   setVendorCopyNoticeListener((notice) => {
-    if (said.has(notice.kind)) return;
-    said.add(notice.kind);
+    const key = notice.kind === 'copyLeftBehind' ? `${notice.kind}:${notice.folder}` : notice.kind;
+    if (said.has(key)) return;
+    said.add(key);
     const line = notice.kind === 'copyLeftBehind'
       ? `A database copy could not be removed from ${notice.folder}`
       : notice.kind === 'copiesFolderUnopened'
@@ -47,11 +48,15 @@ const listenForVendorCopyNotices = (): void => {
 
 const outputError = (error: unknown): Error => error instanceof Error ? error : new Error('stdout write failed');
 
+// Set once stdout has failed: stdout's error then fires only once, and its later drain, close and error never do.
+let stdoutFailed = false;
+
 const writeStdout = async (work: (write: (value: string) => Promise<void>) => Promise<void>): Promise<void> => {
   let failure: Error | undefined;
   const waiting = new Set<(error: Error) => void>();
   const fail = (error: Error): void => {
     failure ??= error;
+    stdoutFailed = true;
     for (const reject of waiting) reject(failure);
   };
   const onError = (error: Error): void => { fail(error); };
@@ -97,7 +102,48 @@ const writeStdout = async (work: (write: (value: string) => Promise<void>) => Pr
   }
 };
 
+// Resolves once stdout has taken every queued byte, or can take no more.
+const stdoutWritten = (): Promise<void> => new Promise<void>((resolve) => {
+  if (!process.stdout.writableNeedDrain || stdoutFailed) { resolve(); return; }
+  const done = (): void => {
+    process.stdout.off('drain', done); process.stdout.off('close', done); process.stdout.off('error', done);
+    resolve();
+  };
+  process.stdout.on('drain', done); process.stdout.on('close', done); process.stdout.on('error', done);
+});
+
+interface AfterCommand {
+  command?: ParsedCommand;
+  noticeShownBefore?: boolean;
+  dailyCommand?: ParsedCommand;
+  dailyNoticeShownBefore?: boolean;
+}
+
+// The daily telemetry send, then the daily update check, run after the command: its output is written and its exit
+// code is fixed first. Neither prints a failure or changes the exit code.
 export async function runCli(args: string[]): Promise<number> {
+  const after: AfterCommand = {};
+  const code = await runCommand(args, after);
+  if (after.command) {
+    try {
+      await stdoutWritten();
+      await maybeSendDailyTelemetry({ ...(after.command.store ? { storeOverride: after.command.store } : {}),
+        cliVersion: await packageVersion(), noticeShownBefore: after.noticeShownBefore ?? false });
+    } catch { /* Telemetry must not change command behavior. */ }
+  }
+  // The run that shows the first-run notice, and any run before it was ever shown, makes no update request.
+  if (after.dailyCommand && after.dailyNoticeShownBefore) {
+    try {
+      await stdoutWritten();
+      const daily = await maybeRunDailyUpdateCheck({ ...(after.dailyCommand.store ? { storeOverride: after.dailyCommand.store } : {}),
+        currentVersion: await packageVersion(), enabled: FEED_CHECK_ENABLED, environment: process.env });
+      if (daily.status === 'newer' && daily.newerVersion) warn(formatNewerVersionNotice(daily.newerVersion));
+    } catch { /* The update check must not change command behavior. */ }
+  }
+  return code;
+}
+
+async function runCommand(args: string[], telemetry: AfterCommand): Promise<number> {
   const jsonRequested = args.includes('--json');
   try {
     const command = parseArgv(args);
@@ -107,22 +153,18 @@ export async function runCli(args: string[]): Promise<number> {
     if (command.kind === 'bareVersion') { print(await packageVersion()); return 0; }
     if (command.kind === 'verbHelp' && command.verb) { print(renderVerbHelp(command.verb, command.store)); return 0; }
     if (command.kind === 'manual' && command.verb) { print(renderVerbHelp(command.verb, command.store, true)); return 0; }
+    // Read before the command runs, so a first-run notice this command shows never allows a send in the same run.
     if (isOrdinaryTelemetryCommand(command)) {
-      try {
-        await maybeSendDailyTelemetry({ ...(command.store ? { storeOverride: command.store } : {}),
-          cliVersion: await packageVersion() });
-      } catch { /* Telemetry must not change command behavior. */ }
+      telemetry.command = command;
+      telemetry.noticeShownBefore = await firstRunNoticeShown(command.store);
     }
+    // The daily update check's own reading of the marker, for its own command set (telemetry included; the statusline
+    // hook, update, doctor and version --check left out); it runs in runCli after the command.
     const dailyExcluded = new Set(['statusline', 'update', 'doctor']);
     if (FEED_CHECK_ENABLED && command.kind === 'run' && command.verb && !dailyExcluded.has(command.verb.name)
       && !(command.verb.name === 'version' && command.check)) {
-      try {
-        const daily = await maybeRunDailyUpdateCheck({ ...(command.store ? { storeOverride: command.store } : {}),
-          currentVersion: await packageVersion(), enabled: FEED_CHECK_ENABLED });
-        if (daily.status === 'newer' && daily.newerVersion) warn(formatNewerVersionNotice(daily.newerVersion));
-      } catch (error) {
-        warn(`Update check failed: ${error instanceof Error ? error.message : 'local state could not be read'}`);
-      }
+      telemetry.dailyCommand = command;
+      telemetry.dailyNoticeShownBefore = telemetry.noticeShownBefore ?? await firstRunNoticeShown(command.store);
     }
     if (command.verb?.name === 'statusline install') {
       const outcome = await statuslineInstallCommand(command.store, command.yes, command.json);

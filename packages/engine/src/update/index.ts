@@ -22,12 +22,26 @@ import {
   type StoreRecord,
 } from '../store/index.js';
 
-export const FEED_CHECK_ENABLED = false;
+export const FEED_CHECK_ENABLED = true;
 export const RELEASE_FEED_URL = 'https://aiplanaudit.app/releases.json';
 export const FEED_TEST_BASE_URL_VARIABLE = 'AIPLANAUDIT_TEST_FEED_BASE_URL';
 export const FEED_MAX_BYTES = 1024 * 1024;
 export const FEED_TIMEOUT_MS = 10_000;
+// The daily check's request is aborted on the wall clock after this; the explicit commands keep FEED_TIMEOUT_MS.
+export const DAILY_FEED_TIMEOUT_MS = 2_000;
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const UPDATE_CHECK_VARIABLE = 'AIPLANAUDIT_UPDATE_CHECK';
+
+// Telemetry's rule (environmentOptOut in ../telemetry/index.ts), copied for the update check: DO_NOT_TRACK set to
+// anything but empty, 0 or false is an opt-out, read first. AIPLANAUDIT_UPDATE_CHECK set to anything but empty, on, 1,
+// true or yes is an opt-out, an unrecognised value included. Values are compared in any case, untrimmed.
+export function updateCheckOptOut(environment: NodeJS.ProcessEnv = process.env): 'DO_NOT_TRACK' | 'AIPLANAUDIT_UPDATE_CHECK' | null {
+  const doNotTrack = environment.DO_NOT_TRACK?.toLowerCase();
+  if (doNotTrack !== undefined && !['', '0', 'false'].includes(doNotTrack)) return 'DO_NOT_TRACK';
+  const updateCheck = environment[UPDATE_CHECK_VARIABLE]?.toLowerCase();
+  if (updateCheck !== undefined && !['', 'on', '1', 'true', 'yes'].includes(updateCheck)) return 'AIPLANAUDIT_UPDATE_CHECK';
+  return null;
+}
 
 export interface AdapterManifest {
   claude: string;
@@ -141,9 +155,11 @@ export function parseReleaseFeed(body: string): ReleaseFeed {
     throw new ReleaseFeedError('refused', 'release feed notesUrl is invalid');
   }
   const adapters = object(root.adapters);
-  if (!adapters || !exactKeys(adapters, ['claude', 'codex'])
+  const hasCursor = adapters !== undefined && Object.hasOwn(adapters, 'cursor');
+  if (!adapters || !exactKeys(adapters, hasCursor ? ['claude', 'codex', 'cursor'] : ['claude', 'codex'])
     || typeof adapters.claude !== 'string' || !/^claude-\d+$/.test(adapters.claude)
-    || typeof adapters.codex !== 'string' || !/^codex-\d+$/.test(adapters.codex)) {
+    || typeof adapters.codex !== 'string' || !/^codex-\d+$/.test(adapters.codex)
+    || (hasCursor && (typeof adapters.cursor !== 'string' || !/^cursor-\d+$/.test(adapters.cursor)))) {
     throw new ReleaseFeedError('refused', 'release feed adapter manifest is invalid');
   }
   return {
@@ -152,7 +168,7 @@ export function parseReleaseFeed(body: string): ReleaseFeed {
     date: root.date,
     minNode: root.minNode,
     notesUrl: root.notesUrl,
-    adapters: { claude: adapters.claude, codex: adapters.codex },
+    adapters: { claude: adapters.claude, codex: adapters.codex, ...(hasCursor ? { cursor: adapters.cursor as string } : {}) },
   };
 }
 
@@ -199,10 +215,11 @@ export function releaseFeedUrl(environment: NodeJS.ProcessEnv = process.env): st
   return `${parsed.toString().replace(/\/$/, '')}/releases.json`;
 }
 
-export async function readReleaseFeed(options: { url?: string; clock?: Clock } = {}): Promise<ReleaseFeed> {
+export async function readReleaseFeed(options: { url?: string; clock?: Clock; timeoutMs?: number } = {}): Promise<ReleaseFeed> {
   const clock = options.clock ?? systemClock;
+  const timeoutMs = options.timeoutMs ?? FEED_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeout = clock.setTimeout(() => controller.abort(), FEED_TIMEOUT_MS);
+  const timeout = clock.setTimeout(() => controller.abort(), timeoutMs);
   try {
     let response: Response;
     try {
@@ -212,7 +229,7 @@ export async function readReleaseFeed(options: { url?: string; clock?: Clock } =
         signal: controller.signal,
       });
     } catch (error) {
-      const detail = controller.signal.aborted ? `release feed request exceeded ${FEED_TIMEOUT_MS} ms`
+      const detail = controller.signal.aborted ? `release feed request exceeded ${timeoutMs} ms`
         : `release feed request failed: ${error instanceof Error ? error.message : 'unknown error'}`;
       throw new ReleaseFeedError('unreachable', detail);
     }
@@ -241,12 +258,19 @@ export async function checkForUpdate(options: {
   enabled?: boolean;
   environment?: NodeJS.ProcessEnv;
   clock?: Clock;
+  timeoutMs?: number;
 }): Promise<FeedCheckResult> {
   if (!(options.enabled ?? FEED_CHECK_ENABLED)) {
-    return { status: 'disabled', feed: null, detail: 'Update checks are off in this build.', exitCode: 0 };
+    return { status: 'disabled', feed: null, detail: 'AIPLANAUDIT_UPDATE_CHECK has turned update checks off.', exitCode: 0 };
+  }
+  const optOut = updateCheckOptOut(options.environment);
+  if (optOut === 'DO_NOT_TRACK') return { status: 'disabled', feed: null, detail: 'DO_NOT_TRACK has turned update checks off.', exitCode: 0 };
+  if (optOut === 'AIPLANAUDIT_UPDATE_CHECK') {
+    return { status: 'disabled', feed: null, detail: 'AIPLANAUDIT_UPDATE_CHECK has turned update checks off.', exitCode: 0 };
   }
   try {
-    const feed = await readReleaseFeed({ url: releaseFeedUrl(options.environment), ...(options.clock ? { clock: options.clock } : {}) });
+    const feed = await readReleaseFeed({ url: releaseFeedUrl(options.environment), ...(options.clock ? { clock: options.clock } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) });
     const newer = compareSemver(feed.version, options.currentVersion) > 0;
     const status: FeedCheckStatus = newer && compareSemver(feed.minNode, process.versions.node) > 0
       ? 'requiresNewerNode' : newer ? 'newer' : 'current';
@@ -474,16 +498,22 @@ export function updateCheckStatePath(storeOverride?: string): string {
   return path.join(resolveOwnFolders(storeOverride).data, 'update-check.json');
 }
 
+// A missing state file, or one that does not parse, reads as absent, as one of another schema does; a state file that
+// cannot be read for any other reason throws, so the daily check makes no request.
 async function readUpdateState(storeOverride?: string): Promise<UpdateCheckState | undefined> {
+  let text: string;
   try {
-    const value = object(JSON.parse(await readFile(updateCheckStatePath(storeOverride), 'utf8')) as unknown);
-    if (!value || value.schema !== 'aiplanaudit.update-check-state.v1' || typeof value.checkedAt !== 'string'
-      || Number.isNaN(Date.parse(value.checkedAt)) || !(value.version === null || typeof value.version === 'string')) return undefined;
-    return { schema: 'aiplanaudit.update-check-state.v1', checkedAt: value.checkedAt, version: value.version as string | null };
+    text = await readFile(updateCheckStatePath(storeOverride), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
+  let parsed: unknown;
+  try { parsed = JSON.parse(text) as unknown; } catch { return undefined; }
+  const value = object(parsed);
+  if (!value || value.schema !== 'aiplanaudit.update-check-state.v1' || typeof value.checkedAt !== 'string'
+    || Number.isNaN(Date.parse(value.checkedAt)) || !(value.version === null || typeof value.version === 'string')) return undefined;
+  return { schema: 'aiplanaudit.update-check-state.v1', checkedAt: value.checkedAt, version: value.version as string | null };
 }
 
 async function writeUpdateState(storeOverride: string | undefined, state: UpdateCheckState): Promise<void> {
@@ -506,25 +536,33 @@ export async function maybeRunDailyUpdateCheck(options: {
   clock?: Clock;
 }): Promise<DailyUpdateResult> {
   if (!(options.enabled ?? FEED_CHECK_ENABLED)) {
-    return { status: 'disabled', checked: false, newerVersion: null, detail: 'Update checks are off in this build.' };
+    return { status: 'disabled', checked: false, newerVersion: null, detail: 'AIPLANAUDIT_UPDATE_CHECK has turned update checks off.' };
+  }
+  // An opt-out stops the daily check before any state read, state write or request.
+  const optOut = updateCheckOptOut(options.environment);
+  if (optOut === 'DO_NOT_TRACK') return { status: 'disabled', checked: false, newerVersion: null, detail: 'DO_NOT_TRACK has turned update checks off.' };
+  if (optOut === 'AIPLANAUDIT_UPDATE_CHECK') {
+    return { status: 'disabled', checked: false, newerVersion: null, detail: 'AIPLANAUDIT_UPDATE_CHECK has turned update checks off.' };
   }
   const clock = options.clock ?? systemClock;
   const state = await readUpdateState(options.storeOverride);
   const stateAge = state ? clock.now() - Date.parse(state.checkedAt) : undefined;
   if (state && stateAge !== undefined && stateAge >= 0 && stateAge < UPDATE_CHECK_INTERVAL_MS) {
-    // PLACEHOLDER COPY
-    return { status: 'alreadyChecked', checked: false, newerVersion: state.version, detail: 'The daily update check already ran.' };
+    return { status: 'alreadyChecked', checked: false, newerVersion: state.version, detail: 'An update check ran in the last 24 hours.' };
   }
+  // The attempt is recorded before anything else on the daily path writes and before the request leaves; a record that
+  // cannot be written throws here, so no request is made and the check is not tried on every command.
+  const checkedAt = new Date(clock.now()).toISOString();
+  await writeUpdateState(options.storeOverride, { schema: 'aiplanaudit.update-check-state.v1', checkedAt, version: null });
   if (await storeExists(options.storeOverride)) {
     const store = await openStore({ ...(options.storeOverride ? { storeOverride: options.storeOverride } : {}) });
     try { await reparseRawEvents(store); } finally { await store.close(); }
   }
-  const check = await checkForUpdate({ ...options, enabled: true, clock });
-  await writeUpdateState(options.storeOverride, {
-    schema: 'aiplanaudit.update-check-state.v1',
-    checkedAt: new Date(clock.now()).toISOString(),
-    version: check.status === 'newer' ? check.feed?.version ?? null : null,
-  });
-  return { status: check.status, checked: true, newerVersion: check.status === 'newer' ? check.feed?.version ?? null : null,
-    detail: check.detail };
+  const check = await checkForUpdate({ ...options, enabled: true, clock, timeoutMs: DAILY_FEED_TIMEOUT_MS });
+  const newerVersion = check.status === 'newer' ? check.feed?.version ?? null : null;
+  if (newerVersion) {
+    await writeUpdateState(options.storeOverride, { schema: 'aiplanaudit.update-check-state.v1', checkedAt, version: newerVersion })
+      .catch(() => undefined);
+  }
+  return { status: check.status, checked: true, newerVersion, detail: check.detail };
 }

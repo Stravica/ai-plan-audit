@@ -7,6 +7,7 @@ import { acquireStoreLock, openStore } from '../store/index.js';
 import { withSettingsEnvironment } from '../test-helpers.js';
 import { availableNativeDriver } from '../store/database.js';
 import { captureStatuslineBytes, countCaptureFailure, HOOK_BUDGET_MS, installRecordPath, readCaptureFailures, type StatuslineInstallRecord } from './index.js';
+import { spawnEnv } from '../../../cli/test/spawn-env.js';
 
 const cliBin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 
@@ -144,8 +145,8 @@ test('forced WASM hook preserves chained output and code inside the budget', asy
     await writeFile(installRecordPath(storeFolder), JSON.stringify(record));
     const started = performance.now();
     const result = spawnSync(process.execPath, [cliBin, 'statusline', '--store', storeFolder], { encoding: 'utf8',
-      input: '{"rate_limits":{"five_hour":{"used_percentage":1}}}', env: { ...env, HOME: home, USERPROFILE: home,
-        CLAUDE_CONFIG_DIR: config, CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: storeFolder, AIPLANAUDIT_FORCE_WASM: '1' } });
+      input: '{"rate_limits":{"five_hour":{"used_percentage":1}}}', env: spawnEnv({ ...env, HOME: home, USERPROFILE: home,
+        CLAUDE_CONFIG_DIR: config, CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: storeFolder, AIPLANAUDIT_FORCE_WASM: '1' }) });
     assert.equal(result.status, 7);
     assert.equal(result.stdout, 'CHAIN');
     assert.ok(performance.now() - started < 200);

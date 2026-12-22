@@ -7,16 +7,27 @@ name: publish
 # (this file): a rename breaks the binding until it is reconciled in the
 # package settings on npmjs.com. There is no token and no secret: the
 # `id-token: write` permission is what lets the publish authenticate.
+#
+# Two jobs. `build` installs, tests and packs with read-only permissions and
+# hands the tarball on as an artifact. `publish` is the only job that can mint
+# the publish token: it has no checkout, installs no dependency and runs no
+# repository script; it publishes the tarball `build` tested.
 on:
   push:
     tags:
       - 'aiplanaudit-v*'
 permissions:
   contents: read
-  id-token: write
+env:
+  AIPLANAUDIT_UPDATE_CHECK: 'off'
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.pkg.outputs.version }}
+      dist: ${{ steps.pkg.outputs.dist }}
     steps:
       - uses: actions/checkout@v4.2.2
       # Runs first, on the runner's own Node, before anything is installed.
@@ -52,11 +63,10 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org/'
-      - uses: pnpm/action-setup@v4.2.0
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061 # v4.2.0
         with:
           version: 10.32.1
-      # pnpm publish hands the packed tarball to `npm publish`, and npm trusted
-      # publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
+      # npm trusted publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
       - run: npm install --global npm@11.6.2
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
@@ -66,17 +76,46 @@ jobs:
       - run: pnpm test
       - run: pnpm test:memory
       - run: pnpm pack:smoke
-      # `--no-git-checks` because a tag build is a detached HEAD.
-      # No `--provenance` flag: npm refuses a provenance bundle from a private
-      # source repository, and under trusted publishing a public repository
-      # gets its provenance attached without the flag.
-      - name: Publish package
+      # The tarball the publish job publishes, packed as pack:smoke packs it.
+      - name: Pack package
         working-directory: packages/cli
         run: |
-          if [ "${{ steps.pkg.outputs.dist }}" = "prerelease" ]; then
-            echo "Prerelease version (${{ steps.pkg.outputs.version }}) -> publishing under dist-tag 'prerelease'"
-            pnpm publish --access public --tag prerelease --no-git-checks
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/aiplanaudit-${{ steps.pkg.outputs.version }}.tgz
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org/'
+      - run: npm install --global npm@11.6.2
+      # A tarball is published as it is: npm runs no package lifecycle script
+      # for a tarball. No `--provenance` flag: npm refuses a provenance bundle
+      # from a private source repository, and under trusted publishing a public
+      # repository gets its provenance attached without the flag.
+      - name: Publish package
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          DIST: ${{ needs.build.outputs.dist }}
+        run: |
+          TARBALL="$RUNNER_TEMP/package/aiplanaudit-$VERSION.tgz"
+          if [ "$DIST" = "prerelease" ]; then
+            echo "Prerelease version ($VERSION) -> publishing under dist-tag 'prerelease'"
+            npm publish "$TARBALL" --access public --tag prerelease
           else
-            echo "Release version (${{ steps.pkg.outputs.version }}) -> publishing under default dist-tag 'latest'"
-            pnpm publish --access public --no-git-checks
+            echo "Release version ($VERSION) -> publishing under default dist-tag 'latest'"
+            npm publish "$TARBALL" --access public
           fi

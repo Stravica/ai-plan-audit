@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { accessSync, closeSync, constants, createReadStream, createWriteStream, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmdirSync, statSync, unlinkSync, writeSync, type BigIntStats } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, createWriteStream, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, opendirSync, openSync, readFileSync, readSync, readdirSync, rmdirSync, statSync, unlinkSync, writeSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
@@ -136,7 +136,8 @@ function dataFolderError(error: unknown): DataFolderCopyError {
 
 // An open folder. On Linux, /proc/self/fd/<fd> names the opened folder itself, so every name beneath it resolves under the handle
 // and never again through the folder's path. Elsewhere Node has no call relative to a folder handle, so each removal re-checks
-// the path with lstat first: a real directory, the same device and inode as first opened.
+// the path with lstat first: a real directory, the same device and inode as first opened. On Windows a folder is opened by lstat
+// and must also be listable, so one that cannot be listed fails here as it fails to open on macOS and Linux.
 interface FolderHandle {
   folder: string;
   base: string;
@@ -160,6 +161,10 @@ function openFolder(folder: string): FolderHandle | undefined {
       throw error;
     }
     if (!details.isDirectory()) throw new CopyFolderBlockedError();
+    try { opendirSync(folder).closeSync(); } catch (error) {
+      if (errorCode(error) === 'ENOENT') return undefined;
+      throw error;
+    }
     return { folder, base: folder, fd: undefined, bound: false, dev: details.dev, ino: details.ino };
   }
   let fd: number;

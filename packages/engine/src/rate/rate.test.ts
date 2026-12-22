@@ -560,7 +560,16 @@ test('four-week fixture builder pins quota rates reset median trend and drift', 
       assert.equal(row?.cause, known[vendor].driftCause);
       assert.equal(row?.chatShare, 'not measured');
     }
+    // The price snapshot's id and date are read from the output's own coverage, so a new snapshot moves no digest.
+    const { priceSnapshotId, priceSnapshotDate } = rate.coverage;
+    assert.match(priceSnapshotId, /^p-\d{4}$/);
+    assert.match(priceSnapshotDate, /^\d{4}-\d{2}-\d{2}$/);
+    assert.deepEqual([drift.coverage.priceSnapshotId, drift.coverage.priceSnapshotDate], [priceSnapshotId, priceSnapshotDate]);
+    for (const output of [JSON.stringify(rate), JSON.stringify(drift)]) {
+      assert.ok(output.includes(priceSnapshotId) && output.includes(priceSnapshotDate), 'the output carries no price snapshot');
+    }
     const stable = (value: string): string => value.replaceAll(store.machineId, '<machine>')
+      .replaceAll(priceSnapshotId, 'p-<snapshot>').replaceAll(priceSnapshotDate, '<snapshot date>')
       .replace(/r-[a-f0-9]{24}/g, 'r-<receipt>');
     const digest = (value: string): string => createHash('sha256').update(stable(value)).digest('hex');
     const outputDigests = {
@@ -574,12 +583,12 @@ test('four-week fixture builder pins quota rates reset median trend and drift', 
       driftNdjson: digest(formatDriftNdjson(drift)),
     };
     assert.deepEqual(outputDigests, {
-      rateTable: 'abe362a82d22f644c7dadad7edbb067e19388c0e45c68a9ff44d23d2fbe54aa3',
-      rateJson: '5764e363b13ac73713271ffed5903e8d021998a13b4a50e7dac1e9757bd99121',
+      rateTable: 'cd0373dec0cc32bb70af129c0538405a0927a4893176f744b6997740e31fb22c',
+      rateJson: '2d3666c8e2a989b8cc131034b3970ab54b9acd5b44db0ab4838404fe165f6139',
       rateCsv: '40d419cefc8c2147d32054098aae665ce749a5b745612ad94fa5f7b6e073abc3',
       rateNdjson: '32537ca5e88ffe374fb258f5a63b0919e1a8e14a2f47026b9e8ebfd03da4eaa4',
-      driftTable: 'd0cbf21ac98b1fc40619406ddd0efe7a8ab6f201c36f6d83cd10a8998bae274b',
-      driftJson: '116f1f30d3117c368e177fa27ded536960c3b5f795a2cc27c0aa98a8faed8689',
+      driftTable: '00abd2ecdf9da81ce86276f88f1c212778b5bb17aa06f11cf7ba4f6346be6694',
+      driftJson: '21e047b7e1e8e54c8348af9633e61946c4ced9510a4217fc3151581308c194d7',
       driftCsv: 'ace35aa53b3cee8a716e11499d6cae38fc73ca6a56b234d4f503107e3b9687f9',
       driftNdjson: '2a3499be639e0e415eb42e100bd931c416bc6d3f832a4ffccbe4d5a683e24fe6',
     });

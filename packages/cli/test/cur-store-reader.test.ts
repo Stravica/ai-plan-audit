@@ -8,6 +8,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
 import { prepareCursorFixture } from './cursor-fixture.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 const fixtureRoot = path.resolve('packages', 'engine', 'src', 'readers', 'cursor', 'fixtures', '3.30.14');
@@ -54,7 +55,7 @@ interface EngineModule {
 }
 
 function runCli(args: string[], env: NodeJS.ProcessEnv) {
-  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env });
+  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: spawnEnv(env) });
 }
 
 async function sourceSnapshots(home: string) {

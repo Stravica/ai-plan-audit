@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -169,13 +169,50 @@ test('maintainer workflow is dispatch-only with least privilege and pinned tools
   assert.match(workflow, /pnpm\/action-setup@v4\.2\.0/);
   assert.match(workflow, /node-version: '22'/);
   assert.match(workflow, /version: 10\.32\.1/);
-  assert.match(workflow, /npm install --ignore-scripts --prefix "\$RUNNER_TEMP\/vendor-clis" @anthropic-ai\/claude-code@latest @openai\/codex@latest/);
+  // H1: each vendor CLI is pinned at an exact <major>.<minor>.<patch> version, and nothing installs @latest.
+  assert.match(workflow, /npm install --ignore-scripts --prefix "\$RUNNER_TEMP\/vendor-clis" @anthropic-ai\/claude-code@\d+\.\d+\.\d+ @openai\/codex@\d+\.\d+\.\d+[ \t]*$/m);
+  assert.doesNotMatch(workflow, /@latest\b/);
   assert.match(workflow, /node scripts\/maintainer-check\.mjs/);
   assert.doesNotMatch(workflow, /^\s*run:[^\n]*\$\{\{/m);
   assert.match(workflow, /PLANTED_BREAK: \$\{\{ inputs\.plantedBreak \}\}/);
   assert.match(workflow, /--plant-break "\$PLANTED_BREAK"/);
   assert.doesNotMatch(workflow, /secrets\./);
   assert.doesNotMatch(workflow.replace('persist-credentials: false', ''), /model|credential|sign-in/i);
+});
+
+// UC11-refuse (ruling 53 item 4): steps that mean to reach a release feed, each as `<file>: <job>: <step line>`. None
+// of the workflows has one in this round.
+const updateCheckFeedSteps = new Set([]);
+
+test('UC11-refuse: every workflow switches the update check off at workflow level, and no job or step sets it unless named', async () => {
+  const folder = path.join(repositoryRoot, '.github', 'workflows');
+  const names = (await readdir(folder)).filter((name) => /\.ya?ml$/.test(name)).sort();
+  assert.ok(names.length > 0, 'UC11-refuse: no workflow file found');
+  const failures = [];
+  for (const name of names) {
+    const lines = (await readFile(path.join(folder, name), 'utf8')).split(/\r?\n/);
+    const jobsAt = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+    const envAt = lines.findIndex((line) => /^env:\s*$/.test(line));
+    let off = false;
+    if (envAt >= 0 && (jobsAt < 0 || envAt < jobsAt)) {
+      for (const line of lines.slice(envAt + 1)) {
+        if (/^\S/.test(line)) break;
+        if (/^\s+AIPLANAUDIT_UPDATE_CHECK:\s*(?:off|'off'|"off")\s*(?:#.*)?$/.test(line)) off = true;
+      }
+    }
+    if (!off) failures.push(`${name}: no column-0 env: block before jobs: sets AIPLANAUDIT_UPDATE_CHECK to off`);
+    let job = '';
+    let step = '';
+    for (const line of jobsAt >= 0 ? lines.slice(jobsAt + 1) : []) {
+      const jobHeading = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+      if (jobHeading) { job = jobHeading[1]; step = ''; continue; }
+      if (/^\s+- /.test(line)) step = line.trim();
+      if (!/AIPLANAUDIT_UPDATE_CHECK\s*[:=]/.test(line)) continue;
+      const place = `${name}: ${job}${step ? `: ${step}` : ''}`;
+      if (!updateCheckFeedSteps.has(place)) failures.push(`${place} sets AIPLANAUDIT_UPDATE_CHECK and is not on the named list`);
+    }
+  }
+  assert.deepEqual(failures, []);
 });
 
 test('maintainer vendor CLI environment excludes GitHub Actions variables', async () => {
@@ -217,9 +254,9 @@ test('maintainer issue document defines the morning task contract and run estima
 });
 
 test('maintainer data-source and privacy disclosures exclude installed CLI user data', async () => {
-  const dataSources = await readFile(path.join(repositoryRoot, 'docs', 'data-sources.md'), 'utf8');
+  const dataSources = await readFile(path.join(repositoryRoot, 'docs', 'reference.md'), 'utf8');
   const privacy = await readFile(path.join(repositoryRoot, 'docs', 'privacy.md'), 'utf8');
-  assert.ok(dataSources.includes("The configured aggregate endpoint is `https://aiplanaudit.app/api/v1/aggregate`. Sending is off because `TELEMETRY_SEND_ENABLED` is false. The configured release feed is `https://aiplanaudit.app/releases.json`. Update checks are off because `FEED_CHECK_ENABLED` is false. No flag, environment variable or file can enable either. Test overrides for both endpoints must use loopback addresses.\n\nThe reader maintainer is separate from the installed CLI, which does not run it. Its workflow has no enabled schedule. The maintainer opens an issue only when a synthetic fixture exceeds its committed unknown-event baseline. It avoids duplicate issues by title. Outside the workflow, its issue endpoint must use HTTP with `127.0.0.1`."));
+  assert.ok(dataSources.includes("The configured aggregate endpoint is `https://aiplanaudit.app/api/v1/aggregate`. Telemetry sending is on by default. The configured release feed is `https://aiplanaudit.app/releases.json`. By default, AI Plan Audit checks for updates at most once every 24 hours, after an ordinary command's output. You can stop telemetry with `aiplanaudit telemetry off`. To stop update checks, set `AIPLANAUDIT_UPDATE_CHECK=off` or `DO_NOT_TRACK=1`. Test overrides for both endpoints must use loopback addresses.\n\nThe reader maintainer is separate from the installed CLI, which does not run it. Its workflow has no enabled schedule. The maintainer opens an issue only when a synthetic fixture exceeds its committed unknown-event baseline. It avoids duplicate issues by title. Outside the workflow, its issue endpoint must use HTTP with `127.0.0.1`."));
   assert.ok(dataSources.includes("The reader maintainer does not capture Cursor's vendor version and reports it as `not-captured`. It checks Cursor's committed synthetic fixture only.\n"));
   assert.match(privacy, /records only their version output, and scans temporary copies of committed synthetic fixtures/);
   assert.match(privacy, /This automation is not part of the installed CLI and reads no user data/);
@@ -227,7 +264,7 @@ test('maintainer data-source and privacy disclosures exclude installed CLI user 
 
 test('privacy network paragraph says Cursor is read with no network call', async () => {
   const privacy = await readFile(path.join(repositoryRoot, 'docs', 'privacy.md'), 'utf8');
-  assert.ok(privacy.includes("The configured aggregate endpoint is `https://aiplanaudit.app/api/v1/aggregate`. This build sends no aggregate data. The only live product network call is `prices --check`, when you run it. It reads the public LiteLLM model price JSON and models.dev API JSON to check prices. Neither response is stored. Each response is limited to 16 MiB and 25 seconds. Cursor is read from local files only, with no network call.\n"));
+  assert.ok(privacy.includes("The configured aggregate endpoint is `https://aiplanaudit.app/api/v1/aggregate`. With telemetry on, an ordinary command can send an aggregate snapshot after printing its output. When you run `prices --check`, it makes network requests to check prices. It reads the public LiteLLM model price JSON and models.dev API JSON to check prices. Neither response is stored. Each response is limited to 16 MiB and 25 seconds. Cursor is read from local files only, with no network call.\n"));
 });
 
 test('maintainer check is wired into root scripts and the full test run', async () => {

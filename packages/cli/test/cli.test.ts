@@ -11,6 +11,7 @@ import { acquireStoreLock } from '../../engine/src/store/index.js';
 import { openStore, storeDigest } from '../../engine/src/store/index.js';
 import { installRecordPath, readCaptureFailures, type StatuslineInstallRecord } from '../../engine/src/statusline/index.js';
 import { formatStatuslineSettings as formatSettings } from '../src/verbs/statusline-settings.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 const fixture = path.resolve('packages', 'engine', 'src', 'readers', 'claude', 'fixtures', '2.1.319', 'home');
@@ -20,16 +21,16 @@ function run(args: string[], home: string, claudeHome: string, codexHome = path.
   environment: NodeJS.ProcessEnv = {}) {
   const isolatedHome = path.dirname(home);
   return spawnSync(process.execPath, [bin, ...args], {
-    encoding: 'utf8', env: { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome,
-      AIPLANAUDIT_HOME: home, CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome, ...environment },
+    encoding: 'utf8', env: spawnEnv({ ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome,
+      AIPLANAUDIT_HOME: home, CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome, ...environment }),
   });
 }
 
 function runAsync(args: string[], home: string, claudeHome: string, environment: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const isolatedHome = path.dirname(home);
   const child = spawn(process.execPath, [bin, ...args], {
-    env: { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome, AIPLANAUDIT_HOME: home,
-      CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: path.join(isolatedHome, 'codex-empty'), ...environment },
+    env: spawnEnv({ ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome, AIPLANAUDIT_HOME: home,
+      CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: path.join(isolatedHome, 'codex-empty'), ...environment }),
   });
   let stdout = '';
   let stderr = '';
@@ -142,8 +143,8 @@ async function closeExportPipe(args: string[], store: string, root: string): Pro
   const codexHome = path.join(root, 'codex-empty');
   await Promise.all([mkdir(claudeHome, { recursive: true }), mkdir(codexHome, { recursive: true })]);
   const child = spawn(process.execPath, [bin, ...args, '--store', store], {
-    env: { ...process.env, HOME: root, USERPROFILE: root, AIPLANAUDIT_HOME: store,
-      CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome },
+    env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, AIPLANAUDIT_HOME: store,
+      CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -157,6 +158,43 @@ async function closeExportPipe(args: string[], store: string, root: string): Pro
   });
   const outcome = await childOutcome(child);
   return { code: outcome.code, stderr };
+}
+
+// C7: runs the entry point on one home and reads stdout to the end, or destroys stdout on its first data and then
+// allows the child 5 s from that close to end. A child still alive when the run fails is killed by its pid.
+async function readerRun(args: string[], store: string, root: string, closeEarly: boolean): Promise<{ code: number | null; stdout: Buffer; stderr: string }> {
+  const claudeHome = path.join(root, 'claude-empty');
+  const codexHome = path.join(root, 'codex-empty');
+  await Promise.all([mkdir(claudeHome, { recursive: true }), mkdir(codexHome, { recursive: true })]);
+  const child = spawn(process.execPath, [bin, ...args, '--store', store], {
+    env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, AIPLANAUDIT_HOME: store,
+      CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const ended = new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code) => resolve(code));
+  });
+  const chunks: Buffer[] = [];
+  let stderr = '';
+  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+  try {
+    if (!closeEarly) {
+      child.stdout?.on('data', (chunk: Buffer) => { chunks.push(chunk); });
+      const code = await ended;
+      return { code, stdout: Buffer.concat(chunks), stderr };
+    }
+    await Promise.race([ended.then(() => undefined), new Promise<void>((resolve) => {
+      child.stdout?.once('data', () => {
+        child.stdout?.destroy();
+        resolve();
+      });
+    })]);
+    const code = await within(ended, 5_000);
+    return { code, stdout: Buffer.alloc(0), stderr };
+  } finally {
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) process.kill(child.pid, 'SIGKILL');
+  }
 }
 
 async function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
@@ -193,8 +231,8 @@ test('root help lists every current verb and writes nothing', async () => {
     assert.equal(result.stderr, '');
     for (const verb of ['statusline install', 'statusline remove', 'statusline', 'quota', 'rate', 'drift', 'prices', 'reconcile', 'scan', 'sources', 'report', 'receipt', 'export', 'import', 'version', 'doctor', 'help']) assert.match(result.stdout, new RegExp(`  ${verb}`));
     for (const variable of ['AIPLANAUDIT_FORCE_WASM=1', 'CODEX_HOME']) assert.match(result.stdout, new RegExp(variable));
-    assert.match(result.stdout, /AIPLANAUDIT_TELEMETRY=off +any telemetry command run with it set saves the off choice\n/);
-    assert.match(result.stdout, /DO_NOT_TRACK=1 +any telemetry command run with it set saves the off choice\n/);
+    assert.match(result.stdout, /AIPLANAUDIT_TELEMETRY=off +saves telemetry as off when you run any command except statusline\n/);
+    assert.match(result.stdout, /DO_NOT_TRACK=1 +stops update checks; saves telemetry as off when you run any command except statusline\n/);
     assert.ok(result.stdout.includes("  AIPLANAUDIT_TEST_COPY_FAILURE=ENOSPC  make a copy fail as if the disk were full, for tests\n"), result.stdout);
     await assert.rejects(access(home));
   });
@@ -254,8 +292,8 @@ test('sources is read-only and lists the opt-in price cross-check endpoints', as
     assert.equal(result.status, 0);
     const document = JSON.parse(result.stdout) as { schema: string; networkSummary: string; networkEndpoints: string[]; neverRead: string[] };
     assert.equal(document.schema, 'aiplanaudit.sources.v1');
-    assert.equal(document.networkSummary, 'prices --check makes a network request. Telemetry sending and update checks are off in this build');
-    assert.ok((document as unknown as { namedFiles: string[] }).namedFiles.includes('Update checks are off in this build, so update-check.json is not written'));
+    assert.equal(document.networkSummary, "prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them");
+    assert.ok((document as unknown as { namedFiles: string[] }).namedFiles.includes('update-check.json records the check time and any newer version on your machine only, unless checks are off'));
     assert.deepEqual(document.networkEndpoints, [
       'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json',
       'https://models.dev/api.json',
@@ -499,8 +537,8 @@ test('a newer store is refused before report or statusline can write', async () 
     await writeHookRecord(storeFolder, `"${process.execPath}" "${childScript}"`);
     const hook = spawnSync(process.execPath, [bin, 'statusline', '--store', storeFolder], {
       encoding: 'utf8', input: JSON.stringify({ rate_limits: { five_hour: { used_percentage: 5 } } }),
-      env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome,
-        AIPLANAUDIT_HOME: storeFolder },
+      env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome,
+        AIPLANAUDIT_HOME: storeFolder }),
     });
     assert.equal(hook.status, 7);
     assert.equal(hook.stdout, 'CHAINED');
@@ -525,11 +563,13 @@ test('usage, operational and IO failures use exit codes 1, 2 and 3', async () =>
   });
 });
 
-test('tree output carries the synthetic parent session', async () => {
+test('RT5: report --tree is not a flag: usage exit 1, unknown flag on stderr, nothing on stdout', async () => {
   await withFixture((home, claudeHome) => {
     assert.equal(run(['scan'], home, claudeHome).status, 0);
     const tree = run(['report', '--tree', '--no-scan'], home, claudeHome);
-    assert.match(tree.stdout, /claude:session-child-synthetic \(child of claude:session-main-synthetic\)/);
+    assert.equal(tree.status, 1, `${tree.stdout}\n${tree.stderr}`);
+    assert.match(tree.stderr, /unknown flag: --tree/);
+    assert.equal(tree.stdout, '');
   });
 });
 
@@ -633,6 +673,78 @@ test('export exits cleanly when its reader closes stdout early', async () => {
   });
 });
 
+test('C7: an HTML export whose reader closes early exits 0, adds nothing to stderr and ends promptly', async () => {
+  await withTempFolder(async (root) => {
+    const storeFolder = path.join(root, 'store');
+    const store = await openStore({ storeOverride: storeFolder });
+    store.database.exec('BEGIN');
+    try {
+      // Rows over 365 days, so the daily rows carry the export far past the spawn pipe's kernel buffer.
+      for (let index = 0; index < 4_096; index += 1) {
+        const day = new Date(Date.UTC(2026, 10, 16) - (index % 365) * 86_400_000).toISOString().slice(0, 10);
+        store.insertRecord({
+          id: `synthetic-row-${index}`, vendor: 'codex', machineId: store.machineId, accountId: null,
+          sessionId: `synthetic-session-${index}`, parentSessionId: null, projectKey: null, model: 'gpt-5', tier: 'standard',
+          inputTokens: index + 1, outputTokens: index, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0,
+          reasoningTokens: 0, at: `${day}T00:00:00.000Z`, localDay: day, readerVersion: 'codex-1',
+          sourceFile: 'synthetic-export-fixture', sourceOffset: index,
+        });
+      }
+      store.database.exec('COMMIT');
+    } catch (error) {
+      store.database.exec('ROLLBACK');
+      throw error;
+    } finally {
+      await store.close();
+    }
+    // The first-run notice marker, read by firstRunNoticeShown in the data folder that --store names, exists before both runs.
+    await writeFile(path.join(storeFolder, '.first-run-notice'), 'shown\n');
+
+    const args = ['export', '--format', 'html', '--no-scan'];
+    const full = await readerRun(args, storeFolder, root, false);
+    assert.equal(full.code, 0, full.stderr);
+    assert.ok(full.stdout.length > 65_536, `the HTML export is ${full.stdout.length} bytes, not over 65,536`);
+    const closed = await readerRun(args, storeFolder, root, true);
+    assert.equal(closed.code, 0, `${args.join(' ')}: ${closed.stderr}`);
+    assert.equal(closed.stderr, full.stderr);
+  });
+});
+
+test('C7: report by week whose reader closes early exits 0, adds nothing to stderr and ends promptly', async () => {
+  await withTempFolder(async (root) => {
+    const storeFolder = path.join(root, 'store');
+    const store = await openStore({ storeOverride: storeFolder });
+    store.database.exec('BEGIN');
+    try {
+      for (let index = 0; index < 4_096; index += 1) {
+        const day = new Date(Date.UTC(2026, 10, 16) - (index % 365) * 86_400_000).toISOString().slice(0, 10);
+        store.insertRecord({
+          id: `synthetic-row-${index}`, vendor: 'codex', machineId: store.machineId, accountId: null,
+          sessionId: `synthetic-session-${index}`, parentSessionId: null, projectKey: null, model: 'gpt-5', tier: 'standard',
+          inputTokens: index + 1, outputTokens: index, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0,
+          reasoningTokens: 0, at: `${day}T00:00:00.000Z`, localDay: day, readerVersion: 'codex-1',
+          sourceFile: 'synthetic-export-fixture', sourceOffset: index,
+        });
+      }
+      store.database.exec('COMMIT');
+    } catch (error) {
+      store.database.exec('ROLLBACK');
+      throw error;
+    } finally {
+      await store.close();
+    }
+    await writeFile(path.join(storeFolder, '.first-run-notice'), 'shown\n');
+
+    const args = ['report', '--by', 'week'];
+    const full = await readerRun(args, storeFolder, root, false);
+    assert.equal(full.code, 0, full.stderr);
+    assert.ok(full.stdout.length > 0);
+    const closed = await readerRun(args, storeFolder, root, true);
+    assert.equal(closed.code, 0, `${args.join(' ')}: ${closed.stderr}`);
+    assert.equal(closed.stderr, full.stderr);
+  });
+});
+
 test('import CLI is idempotent and pins usage operational IO and lock exits', async () => {
   await withFixture(async (home, claudeHome) => {
     assert.equal(run(['scan'], home, claudeHome).status, 0);
@@ -696,12 +808,9 @@ test('import CLI is idempotent and pins usage operational IO and lock exits', as
   });
 });
 
-test('tree and unknown coverage keep Claude and Codex vendor facts apart', async () => {
+test('unknown coverage keeps Claude and Codex vendor facts apart', async () => {
   await withBothFixtures((home, claudeHome, codexHome) => {
     assert.equal(run(['scan'], home, claudeHome, codexHome).status, 0);
-    const tree = run(['report', '--tree', '--no-scan'], home, claudeHome, codexHome);
-    assert.match(tree.stdout, /claude:session-main-synthetic/);
-    assert.match(tree.stdout, /codex:session-main-synthetic/);
     const report = JSON.parse(run(['report', '--json', '--no-scan'], home, claudeHome, codexHome).stdout) as { coverage: { unknownEventTypes: number } };
     const doctor = JSON.parse(run(['doctor', '--json'], home, claudeHome, codexHome).stdout) as { vendors: Array<{ unknownEvents: number }> };
     assert.equal(report.coverage.unknownEventTypes, doctor.vendors.reduce((sum, vendor) => sum + vendor.unknownEvents, 0));
@@ -728,8 +837,8 @@ test('statusline without an install record is silent, stores no observation and 
     await mkdir(claude, { recursive: true });
     const result = spawnSync(process.execPath, [bin, 'statusline', '--store', store], {
       encoding: 'utf8', input: JSON.stringify({ rate_limits: { five_hour: { used_percentage: 10 } } }),
-      env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
-        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store },
+      env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
+        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store }),
     });
     assert.equal(result.status, 0);
     assert.equal(result.stdout, '');
@@ -761,8 +870,8 @@ test('statusline chains stdin and exit code while capture keeps no payload senti
       rate_limits: { five_hour: { used_percentage: 11.25, resets_at: 1_798_000_000 },
         seven_day: { used_percentage: 22.5 }, spend_limit: { used_percentage: 33.75, used_usd: sentinel, limit_usd: sentinel, period: sentinel } } });
     const result = spawnSync(process.execPath, [bin, 'statusline', '--store', storeFolder], {
-      encoding: 'utf8', input: payload, env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
-        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: storeFolder },
+      encoding: 'utf8', input: payload, env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
+        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: storeFolder }),
     });
     assert.equal(result.status, 7);
     assert.equal(result.stdout, `CHAIN:${Buffer.byteLength(payload)}`);
@@ -793,8 +902,8 @@ test('statusline ignores child stdin write errors at large payload boundaries', 
         previousStatusLine: '{}', installedStatusLine: '{}', afterHash: 'test', previousCommand, hookCommand: 'aiplanaudit statusline' };
       await writeFile(installRecordPath(store), JSON.stringify(record));
       const result = spawnSync(process.execPath, [bin, 'statusline', '--store', store], {
-        encoding: 'utf8', input: exactPayload(size), env: { ...process.env, HOME: root, USERPROFILE: root,
-          CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store },
+        encoding: 'utf8', input: exactPayload(size), env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root,
+          CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store }),
       });
       assert.equal(result.stdout, alone.stdout, `${size} byte stdout`);
       assert.equal(result.status, alone.status, `${size} byte exit code`);
@@ -839,8 +948,8 @@ try {
 `);
     const result = spawnSync(process.execPath, [probeScript], {
       encoding: 'utf8',
-      env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: path.join(root, 'claude'),
-        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store },
+      env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: path.join(root, 'claude'),
+        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store }),
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, '');
@@ -867,8 +976,8 @@ test('statusline SIGTERM ends signal-resistant and ordinary chained process grou
       await mkdir(claude, { recursive: true });
       await writeHookRecord(store, chain);
       const hook = spawn(process.execPath, [bin, 'statusline', '--store', store], { stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
-          CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store } });
+        env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
+          CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store }) });
       const outcome = childOutcome(hook);
       let groupPid = 0;
       let sleepPid = 0;
@@ -901,8 +1010,8 @@ test('statusline exits when chained output finishes while stdin remains open', a
     await mkdir(claude, { recursive: true });
     await writeHookRecord(store, 'printf ok');
     const hook = spawn(process.execPath, [bin, 'statusline', '--store', store], { stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
-        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store } });
+      env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
+        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store }) });
     const outcome = childOutcome(hook);
     let stdout = '';
     hook.stdout?.setEncoding('utf8');
@@ -928,8 +1037,8 @@ test('statusline SIGHUP ends the chained process group', async () => {
     await mkdir(claude, { recursive: true });
     await writeHookRecord(store, `sleep 20 & echo "$$ $!" > ${JSON.stringify(pidFile)}; wait; echo late`);
     const hook = spawn(process.execPath, [bin, 'statusline', '--store', store], { stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
-        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store } });
+      env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude,
+        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store }) });
     const outcome = childOutcome(hook);
     let groupPid = 0;
     let sleepPid = 0;
@@ -956,8 +1065,8 @@ test('statusline rejects unknown flags before chaining', async () => {
   await withTempFolder(async (root) => {
     const store = path.join(root, 'store');
     const result = spawnSync(process.execPath, [bin, 'statusline', '--json'], { encoding: 'utf8',
-      env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: root,
-        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store } });
+      env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: root,
+        CODEX_HOME: path.join(root, 'codex'), AIPLANAUDIT_HOME: store }) });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
     assert.match(result.stderr, /unknown flag/);
@@ -980,7 +1089,7 @@ test('statusline install needs yes and remove restores scratch settings byte for
     const env = { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: config, CODEX_HOME: codex,
       AIPLANAUDIT_HOME: store, PATH: `${tempBin}${path.delimiter}${process.env.PATH ?? ''}` };
     if (process.platform === 'win32') {
-      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(refused.status, 2);
       assert.equal((JSON.parse(refused.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'nativeWindows');
       assert.equal(await readFile(target, 'utf8'), original);
@@ -989,11 +1098,11 @@ test('statusline install needs yes and remove restores scratch settings byte for
     const shim = path.join(tempBin, 'aiplanaudit');
     await writeFile(shim, `#!/usr/bin/env node\nimport ${JSON.stringify(pathToFileURL(bin).href)};\n`);
     await chmod(shim, 0o755);
-    const no = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env });
+    const no = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(no.status, 1);
     assert.equal(await readFile(target, 'utf8'), original);
     await assert.rejects(access(installRecordPath(store)));
-    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(installed.status, 0, installed.stderr);
     const settings = JSON.parse(await readFile(target, 'utf8')) as { statusLine: { command: string } };
     const payload = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 12.5 }, seven_day: { used_percentage: 25 } } });
@@ -1003,7 +1112,7 @@ test('statusline install needs yes and remove restores scratch settings byte for
     const opened = await openStore({ storeOverride: store, readonly: true });
     assert.equal(opened.quotaObservations().length, 2);
     await opened.close();
-    const removed = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env });
+    const removed = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(removed.status, 0, removed.stderr);
     assert.equal(await readFile(target, 'utf8'), original);
   });
@@ -1024,7 +1133,7 @@ test('statusline install and remove use a safe resolved config folder symlink', 
     if (process.platform === 'win32') {
       const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: managed, CODEX_HOME: codex,
         AIPLANAUDIT_HOME: store, PATH: `${tempBin}${path.delimiter}${process.env.PATH ?? ''}` };
-      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(refused.status, 2);
       assert.equal((JSON.parse(refused.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'nativeWindows');
       return;
@@ -1036,10 +1145,10 @@ test('statusline install and remove use a safe resolved config folder symlink', 
     await chmod(shim, 0o755);
     const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: config, CODEX_HOME: codex,
       AIPLANAUDIT_HOME: store, PATH: `${tempBin}${path.delimiter}${process.env.PATH ?? ''}` };
-    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(installed.status, 0, installed.stderr);
     assert.equal((JSON.parse(installed.stdout) as { path: string }).path, path.join(await realpath(managed), 'settings.json'));
-    const removed = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env });
+    const removed = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(removed.status, 0, removed.stderr);
     assert.equal(Buffer.compare(await readFile(target), original), 0);
   });
@@ -1062,7 +1171,7 @@ test('statusline install pins the resolved default store for later hook ticks', 
       PATH: `${tempBin}${path.delimiter}${process.env.PATH ?? ''}` };
     delete env.AIPLANAUDIT_HOME;
     if (process.platform === 'win32') {
-      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(refused.status, 2);
       assert.equal((JSON.parse(refused.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'nativeWindows');
       return;
@@ -1070,7 +1179,7 @@ test('statusline install pins the resolved default store for later hook ticks', 
     const shim = path.join(tempBin, 'aiplanaudit');
     await writeFile(shim, `#!/usr/bin/env node\nimport ${JSON.stringify(pathToFileURL(bin).href)};\n`);
     await chmod(shim, 0o755);
-    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env });
+    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(installed.status, 0, installed.stderr);
     const command = (JSON.parse(await readFile(target, 'utf8')) as { statusLine: { command: string } }).statusLine.command;
     const changedEnv = { ...env, AIPLANAUDIT_HOME: path.join(root, 'other-store') };
@@ -1084,15 +1193,15 @@ test('read-only settings keep no-op consent and empty-remove exit codes without 
   await withTempFolder(async (root) => {
     const { env, target } = await statuslineSettingsFixture(root);
     if (process.platform === 'win32') {
-      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(refused.status, 2);
       assert.equal((JSON.parse(refused.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'nativeWindows');
       return;
     }
-    assert.equal(spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env }).status, 0);
+    assert.equal(spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env: spawnEnv(env) }).status, 0);
     const installed = await readFile(target);
     await chmod(target, 0o444);
-    const again = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env });
+    const again = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(again.status, 0, again.stderr);
     assert.equal(Buffer.compare(await readFile(target), installed), 0);
   });
@@ -1100,14 +1209,14 @@ test('read-only settings keep no-op consent and empty-remove exit codes without 
   await withTempFolder(async (root) => {
     const { env, original, target } = await statuslineSettingsFixture(root);
     await chmod(target, 0o444);
-    const noConsent = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env });
+    const noConsent = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(noConsent.status, 1, noConsent.stderr);
     assert.equal(Buffer.compare(await readFile(target), original), 0);
   });
   await withTempFolder(async (root) => {
     const { env, original, target } = await statuslineSettingsFixture(root);
     await chmod(target, 0o444);
-    const removed = spawnSync(process.execPath, [bin, 'statusline', 'remove'], { encoding: 'utf8', env });
+    const removed = spawnSync(process.execPath, [bin, 'statusline', 'remove'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(removed.status, 0, removed.stderr);
     assert.equal(Buffer.compare(await readFile(target), original), 0);
   });
@@ -1117,14 +1226,14 @@ test('an unconfirmed statusline install says nothing was written and how to proc
   if (process.platform === 'win32') return;
   await withTempFolder(async (root) => {
     const { env, original, store, target } = await statuslineSettingsFixture(root);
-    const refused = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const refused = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env: spawnEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(refused.status, 1, refused.stderr);
     assert.equal(refused.stderr, '');
     const lines = refused.stdout.trimEnd().split('\n');
     assert.match(lines[0] ?? '', /^Settings: /);
     assert.equal(lines.at(-1), 'Nothing was written. To make this change, run the same command with --yes.');
     assert.equal(lines.filter((line) => line.startsWith('Nothing was written')).length, 1);
-    const json = spawnSync(process.execPath, [bin, 'statusline', 'install', '--json'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const json = spawnSync(process.execPath, [bin, 'statusline', 'install', '--json'], { encoding: 'utf8', env: spawnEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(json.status, 1, json.stderr);
     const document = JSON.parse(json.stdout) as Record<string, unknown>;
     assert.deepEqual(Object.keys(document), ['schema', 'action', 'path', 'before', 'after', 'findings']);
@@ -1133,7 +1242,7 @@ test('an unconfirmed statusline install says nothing was written and how to proc
     assert.deepEqual(document.findings, []);
     assert.equal(Buffer.compare(await readFile(target), original), 0);
     assert.deepEqual(await storeFiles(store), []);
-    const nothing = spawnSync(process.execPath, [bin, 'statusline', 'remove'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const nothing = spawnSync(process.execPath, [bin, 'statusline', 'remove'], { encoding: 'utf8', env: spawnEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(nothing.status, 0, nothing.stderr);
     assert.equal(nothing.stdout.trimEnd().split('\n').at(-1), 'Statusline: nothing');
     assert.equal(Buffer.compare(await readFile(target), original), 0);
@@ -1145,16 +1254,16 @@ test('statusline install refuses a read-only settings file without store writes'
     const { env, original, store, target } = await statuslineSettingsFixture(root);
     await chmod(target, 0o444);
     if (process.platform === 'win32') {
-      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(refused.status, 2);
       assert.equal((JSON.parse(refused.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'nativeWindows');
     } else {
-      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env });
+      const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(refused.status, 3);
       assert.equal(refused.stdout, '');
       assert.equal(refused.stderr.trim().split('\n').length, 1);
       assert.match(refused.stderr, new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-      const json = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+      const json = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(json.status, 3);
       assert.equal((JSON.parse(json.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'settingsUnwritable');
     }
@@ -1169,16 +1278,16 @@ test('statusline install reports a read-only settings folder refusal on stderr',
     await chmod(config, 0o555);
     try {
       if (process.platform === 'win32') {
-        const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+        const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
         assert.equal(refused.status, 2);
         assert.equal((JSON.parse(refused.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'nativeWindows');
       } else {
-        const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env });
+        const refused = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env: spawnEnv(env) });
         assert.equal(refused.status, 3);
         assert.equal(refused.stdout, '');
         assert.equal(refused.stderr.trim().split('\n').length, 1);
         assert.match(refused.stderr, new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-        const json = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+        const json = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
         assert.equal(json.status, 3);
         assert.equal((JSON.parse(json.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'settingsUnwritable');
       }
@@ -1192,23 +1301,23 @@ test('statusline remove refuses a read-only settings file and keeps its install 
   await withTempFolder(async (root) => {
     const { env, store, target } = await statuslineSettingsFixture(root);
     if (process.platform === 'win32') {
-      const refused = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env });
+      const refused = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
       assert.equal(refused.status, 2);
       assert.equal((JSON.parse(refused.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'nativeWindows');
       return;
     }
-    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env });
+    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(installed.status, 0, installed.stderr);
     const installedBytes = await readFile(target);
     const filesBefore = await storeFiles(store);
     const recordBefore = await readFile(installRecordPath(store));
     await chmod(target, 0o444);
-    const refused = spawnSync(process.execPath, [bin, 'statusline', 'remove'], { encoding: 'utf8', env });
+    const refused = spawnSync(process.execPath, [bin, 'statusline', 'remove'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(refused.status, 3);
     assert.equal(refused.stdout, '');
     assert.equal(refused.stderr.trim().split('\n').length, 1);
     assert.match(refused.stderr, new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    const json = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env });
+    const json = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(json.status, 3);
     assert.equal((JSON.parse(json.stdout) as { findings: Array<{ kind: string }> }).findings[0]?.kind, 'settingsUnwritable');
     assert.equal(Buffer.compare(await readFile(target), installedBytes), 0);
@@ -1411,7 +1520,7 @@ test('statusline install --json --yes on a terminal and --json without one print
   if (!canDriveTerminal(t)) return;
   await withTempFolder(async (root) => {
     const { env, original, target } = await statuslineSettingsFixture(root);
-    const piped = spawnSync(process.execPath, [bin, 'statusline', 'install', '--json'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const piped = spawnSync(process.execPath, [bin, 'statusline', 'install', '--json'], { encoding: 'utf8', env: spawnEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(piped.status, 1, piped.stderr);
     assert.equal(piped.stderr, '');
     const refused = assertOneDocument(piped.stdout, 'consentRequired');
@@ -1436,13 +1545,13 @@ test('statusline install shows where a linked settings file is written', async (
     await writeFile(real, '{\n  "theme": "linked"\n}\n');
     await unlink(target);
     await symlink(real, target);
-    const refused = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const refused = spawnSync(process.execPath, [bin, 'statusline', 'install'], { encoding: 'utf8', env: spawnEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(refused.status, 1, refused.stderr);
     assert.equal(refused.stdout.split('\n')[0], `Settings: ${target} -> ${await realpath(real)}`);
-    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env });
+    const installed = spawnSync(process.execPath, [bin, 'statusline', 'install', '--yes'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(installed.status, 0, installed.stderr);
     assert.equal(installed.stdout.split('\n')[0], `Settings: ${target} -> ${await realpath(real)}`);
-    const json = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env });
+    const json = spawnSync(process.execPath, [bin, 'statusline', 'remove', '--json'], { encoding: 'utf8', env: spawnEnv(env) });
     assert.equal(json.status, 0, json.stderr);
     assert.deepEqual(Object.keys(JSON.parse(json.stdout) as object), ['schema', 'action', 'path', 'before', 'after', 'findings']);
     assert.equal(await readlink(target), real);

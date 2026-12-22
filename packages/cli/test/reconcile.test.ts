@@ -7,6 +7,7 @@ import { withTempFolder } from '../../engine/src/test-helpers.js';
 import { makeQuotaObservation } from '../../engine/src/quota/index.js';
 import { buildReconcile, parseCcusage } from '../../engine/src/reconcile/index.js';
 import { acquireStoreLock, openStore, recordContent, storeDigest, type StoreRecord } from '../../engine/src/store/index.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 const fixtures = path.resolve('packages', 'engine', 'src', 'reconcile', 'fixtures', 'ccusage-20.0.50');
@@ -16,8 +17,8 @@ function run(args: string[], root: string) {
   const store = path.join(root, 'store');
   const claude = path.join(root, 'claude');
   const codex = path.join(root, 'codex');
-  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: { ...process.env,
-    HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, AIPLANAUDIT_HOME: store } });
+  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: spawnEnv({ ...process.env,
+    HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, AIPLANAUDIT_HOME: store }) });
 }
 
 function record(input: Partial<StoreRecord> = {}): StoreRecord {

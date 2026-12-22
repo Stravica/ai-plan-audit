@@ -1,21 +1,21 @@
 name = "aiplanaudit-aggregate"
 main = "src/index.js"
 compatibility_date = "2026-08-06"
-workers_dev = false
+workers_dev = true
 logpush = false
 
-routes = [
-  { pattern = "aiplanaudit.app/api/v1/*", zone_name = "aiplanaudit.app" },
-  { pattern = "aiplanaudit.app/aggregate/daily.json", zone_name = "aiplanaudit.app" }
-]
-
+# The database ids are placeholders; real ids go only in the deploy's working copy, never in a commit.
 [[d1_databases]]
 binding = "DB"
 database_name = "aiplanaudit-aggregate"
 database_id = "00000000-0000-0000-0000-000000000000"
 
+# Closed unless a deploy sets ACCEPTING with --var ACCEPTING:true.
+[vars]
+ACCEPTING = "false"
+
 [triggers]
-crons = ["0 3 * * *"]
+crons = ["17 3 * * *"]
 
 [observability]
 enabled = false
@@ -28,4 +28,33 @@ invocation_logs = false
 enabled = false
 
 [observability.issues]
+enabled = false
+
+# wrangler does not carry these settings into an environment, so [env.preview] sets each of its own.
+[env.preview]
+workers_dev = true
+logpush = false
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "aiplanaudit-aggregate-preview"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[env.preview.vars]
+ACCEPTING = "false"
+
+[env.preview.triggers]
+crons = ["17 3 * * *"]
+
+[env.preview.observability]
+enabled = false
+
+[env.preview.observability.logs]
+enabled = false
+invocation_logs = false
+
+[env.preview.observability.traces]
+enabled = false
+
+[env.preview.observability.issues]
 enabled = false

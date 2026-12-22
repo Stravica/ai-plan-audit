@@ -10,10 +10,12 @@ import { pathToFileURL } from 'node:url';
 import { installRecordPath, type StatuslineInstallRecord } from '../../engine/src/statusline/index.js';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
 import { prepareCursorFixture } from './cursor-fixture.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 const engineUrl = pathToFileURL(path.resolve('packages', 'engine', 'dist', 'index.js')).href;
 const posixOnly = { skip: process.platform === 'win32' ? 'POSIX signals and modes' : false };
+const windowsOnly = { skip: process.platform !== 'win32' ? 'Windows opens folders by lstat only' : false };
 const COPIES = 'vendor-copies';
 const children = new Set<ChildProcess>();
 
@@ -64,7 +66,7 @@ function filesUnder(folder: string): string[] {
 }
 
 function runCli(args: string[], env: NodeJS.ProcessEnv) {
-  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env });
+  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: spawnEnv(env) });
 }
 
 async function waitFor<T>(probe: () => T | undefined, child: ChildProcess, what: string, limitMs = 20_000): Promise<T> {
@@ -167,7 +169,7 @@ test('(c) SIGKILL during the Codex logs copy leaves nothing in the temp folder, 
     logs.close();
     let caught = false;
     for (let attempt = 0; attempt < 5 && !caught; attempt += 1) {
-      const child = track(spawn(process.execPath, [bin, 'scan', '--vendor', 'codex'], { env: input.env, stdio: 'ignore' }));
+      const child = track(spawn(process.execPath, [bin, 'scan', '--vendor', 'codex'], { env: spawnEnv(input.env), stdio: 'ignore' }));
       const exited = once(child, 'exit');
       const deadline = Date.now() + 30_000;
       while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
@@ -850,7 +852,7 @@ test('(L1) Ctrl-C or SIGTERM while the Cursor copy is held and its folder cannot
       await writeFile(preload, removalFaultPreload(ready));
       const folder = path.join(input.data, COPIES);
       const child = track(spawn(process.execPath, [bin, 'scan', '--vendor', 'cursor', '--quiet'], {
-        env: { ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` }, stdio: ['ignore', 'pipe', 'pipe'] }));
+        env: spawnEnv({ ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` }), stdio: ['ignore', 'pipe', 'pipe'] }));
       let stdout = '';
       let stderr = '';
       child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
@@ -959,7 +961,7 @@ test('(L4) with leftover copy folders the statusline hook\'s stdout and exit cod
       const payload = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 10, resets_at: Math.floor(Date.now() / 1000) + 3600 } } });
       const alone = spawnSync(previousCommand, { shell: true, encoding: 'utf8', input: payload });
       assert.equal(alone.status, 7);
-      const result = spawnSync(process.execPath, [bin, 'statusline'], { encoding: 'utf8', input: payload, env: input.env });
+      const result = spawnSync(process.execPath, [bin, 'statusline'], { encoding: 'utf8', input: payload, env: spawnEnv(input.env) });
       assert.equal(result.stdout, alone.stdout, 'the hook\'s stdout is the chained command\'s, byte for byte');
       assert.equal(result.status, alone.status, 'the hook\'s exit code is the chained command\'s');
       assert.deepEqual(linesNaming(result.stderr, path.join(input.data, COPIES)), [], 'nothing on the hook\'s stderr is a copy line');
@@ -1214,4 +1216,99 @@ test('(F7) the line for a copy whose own folder cannot be removed names that run
       assert.equal(linesNaming(result.stderr, run).length, 1, `${vendor}: one stderr line names ${run}: ${result.stderr}`);
     });
   }
+});
+
+test('(S4) a full scan whose Cursor and Codex copy folders both cannot be removed names each run folder on stderr, once each', async () => {
+  await withTempFolder(async (root) => {
+    const input = await quietLayout(root);
+    const preload = path.join(root, 'remove-fault.mjs');
+    await writeFile(preload, removalFaultPreload());
+    const folder = path.join(input.data, COPIES);
+    const result = runCli(['scan', '--json'], { ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` });
+    const left = readdirSync(folder).sort();
+    assert.equal(left.length, 2, `both of the run's own folders are left behind: ${left.join(', ')}: ${result.stderr}`);
+    for (const name of left) {
+      const run = path.join(folder, name);
+      assert.equal(linesNaming(result.stderr, run).length, 1, `one stderr line names ${run}: ${result.stderr}`);
+    }
+  });
+});
+
+// Loaded into a CLI child on Windows: the given folder refuses as a folder without the right to list it does there. Listing it,
+// or making, opening, reading or removing anything beneath it, fails with EPERM; an lstat of the folder itself still works.
+function listingFaultPreload(target: string): string {
+  return `
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import path from 'node:path';
+const require = createRequire(import.meta.url);
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const target = path.resolve(${JSON.stringify(target)}).toLowerCase();
+const at = (value) => typeof value === 'string' ? path.resolve(value).toLowerCase() : undefined;
+const below = (value) => at(value)?.startsWith(target + path.sep) === true;
+const listing = (value) => at(value) === target || below(value);
+const fault = () => Object.assign(new Error('injected EPERM'), { code: 'EPERM' });
+const patch = (owner, key, hits, style) => {
+  const original = owner[key];
+  if (typeof original !== 'function') return;
+  owner[key] = function (target, ...rest) {
+    if (hits(target)) {
+      if (style === 'promise') return Promise.reject(fault());
+      const callback = rest.at(-1);
+      if (style === 'callback' && typeof callback === 'function') { process.nextTick(() => callback(fault())); return undefined; }
+      throw fault();
+    }
+    return original.call(this, target, ...rest);
+  };
+};
+for (const key of ['readdirSync', 'opendirSync']) patch(fs, key, listing, 'sync');
+for (const key of ['readdir', 'opendir']) { patch(fs, key, listing, 'callback'); patch(fsp, key, listing, 'promise'); }
+for (const key of ['mkdirSync', 'openSync', 'rmdirSync', 'rmSync', 'unlinkSync', 'lstatSync', 'statSync', 'readFileSync', 'copyFileSync']) patch(fs, key, below, 'sync');
+for (const key of ['mkdir', 'open', 'rmdir', 'rm', 'unlink', 'lstat', 'stat', 'readFile', 'copyFile']) { patch(fs, key, below, 'callback'); patch(fsp, key, below, 'promise'); }
+patch(fs, 'createReadStream', below, 'sync');
+syncBuiltinESMExports();
+`;
+}
+
+test('(S2) on Windows, a run that makes a copy and stops because an existing vendor-copies cannot be listed stops through the copies-folder-unopened stop', windowsOnly, async () => {
+  for (const args of [['scan', '--vendor', 'cursor', '--json'], ['scan', '--vendor', 'cursor', '--json', '--quiet']]) {
+    await withTempFolder(async (root) => {
+      const input = await quietLayout(root);
+      const folder = path.join(input.data, COPIES);
+      await mkdir(folder, { recursive: true });
+      const preload = path.join(root, 'listing-fault.mjs');
+      await writeFile(preload, listingFaultPreload(folder));
+      const label = args.join(' ');
+      const result = runCli(args, { ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` });
+      assert.equal(result.status, 3, `${label}: the exit code is the stop's: ${result.stderr}`);
+      assert.ok(linesNaming(result.stderr, folder).length >= 1, `${label}: stderr names ${folder}: ${result.stderr}`);
+      // The copies-folder-unopened stop's line as macOS and Linux say it (F1c), with only the error code free.
+      const stop = /^aiplanaudit: cannot open the copy folder \([A-Z]+\); nothing was saved and database copies from earlier scans may remain\. Check access to the copy folder and run the scan again\.$/;
+      assert.equal(result.stderr.split(/\r?\n/).some((line) => stop.test(line)), true, `${label}: the stop is the copies-folder-unopened stop: ${result.stderr}`);
+    });
+  }
+});
+
+test('(S3) on Windows, a run folder that cannot be listed is named as not opened on stderr and in doctor, with the warn finding', windowsOnly, async () => {
+  await withTempFolder(async (root) => {
+    const input = await quietLayout(root);
+    const folder = path.join(input.data, COPIES);
+    const name = `${finishedPid()}-x-00000000000000f3`;
+    const run = await plantMarkedRun(folder, name);
+    const preload = path.join(root, 'listing-fault.mjs');
+    await writeFile(preload, listingFaultPreload(run));
+    const env = { ...input.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` };
+    const result = runCli(['scan', '--vendor', 'claude', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(run), true, 'the run folder stays');
+    assert.equal(linesNaming(result.stderr, run).length, 1, `one stderr line names ${run} as not opened: ${result.stderr}`);
+    const json = runCli(['doctor', '--json'], env);
+    assert.equal(json.status, 0, json.stderr);
+    const document = JSON.parse(json.stdout) as DoctorJson;
+    assert.deepEqual(document.leftoverCopies?.unopenedRuns, [run], `leftoverCopies.unopenedRuns names it: ${json.stdout}`);
+    const finding = document.findings.find((entry) => entry.kind === 'leftoverCopies');
+    assert.equal(finding?.severity, 'warn', `a leftoverCopies finding at warn: ${json.stdout}`);
+    const failOn = runCli(['doctor', '--fail-on', 'warn'], env);
+    assert.equal(failOn.status, 2, 'doctor --fail-on warn exits 2 with a run folder it cannot list');
+  });
 });

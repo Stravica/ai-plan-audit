@@ -6,10 +6,11 @@ import test from 'node:test';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
 import { openStore } from '../../engine/src/store/index.js';
 import { prepareCursorFixture } from './cursor-fixture.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 function runCli(args: string[], env: NodeJS.ProcessEnv) {
-  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env });
+  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: spawnEnv(env) });
 }
 
 test('doctor and sources describe the Cursor fixture source and diagnostic boundaries', async () => {
@@ -90,9 +91,9 @@ test('doctor and sources describe the Cursor fixture source and diagnostic bound
       'Cursor account email',
     ];
     assert.deepEqual(sourcesDocument.copiedNotSaved, copiedItems);
-    const databaseCopy = "The whole Cursor state.vscdb is copied on this machine before queries run. The copy goes in the data folder's vendor-copies sub-folder. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and, on macOS and Linux, name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
+    const databaseCopy = "The whole Cursor state.vscdb is copied on this machine before queries run. The copy goes in the data folder's vendor-copies sub-folder. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
     assert.equal(sourcesDocument.cursorDatabaseCopy, databaseCopy);
-    const codexDatabaseCopy = "Where logs_2.sqlite exists, each Codex scan copies it whole with any -wal and -shm files. The copy goes in the data folder's vendor-copies sub-folder. The query returns only thread_id and service_tier from logs rows to fill in service tiers on usage records. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and, on macOS and Linux, name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
+    const codexDatabaseCopy = "Where logs_2.sqlite exists, each Codex scan copies it whole with any -wal and -shm files. The copy goes in the data folder's vendor-copies sub-folder. The query returns only thread_id and service_tier from logs rows to fill in service tiers on usage records. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
     assert.equal(sourcesDocument.codexDatabaseCopy, codexDatabaseCopy);
     const readNotKeptItems = [
       'Claude Code prompt and reply text: transcript lines are parsed whole; only usage fields and related metadata are kept.',
@@ -106,7 +107,7 @@ test('doctor and sources describe the Cursor fixture source and diagnostic bound
       'cursor import reads every PR Author, Repo, PR Number, Cloud Agent ID and Automation ID cell from the usage CSV you name. It keeps one total count of non-blank cells across these five optional columns. Their values are kept only in each stored row hash to prevent duplicates on re-import',
     ];
     assert.deepEqual(sourcesDocument.namedFiles.slice(-2), usageFileItems);
-    const namedItems = ['reconcile --ccusage reads the named ccusage daily JSON file and scans vendor files first unless --no-scan is passed', 'Update checks are off in this build, so update-check.json is not written', ...usageFileItems];
+    const namedItems = ['reconcile --ccusage reads the named ccusage daily JSON file and scans vendor files first unless --no-scan is passed', 'update-check.json records the check time and any newer version on your machine only, unless checks are off', ...usageFileItems];
     assert.deepEqual(sourcesDocument.namedFiles, namedItems);
     assert.equal(sourcesDocument.neverRead.some((item) => item.startsWith('Cursor usage file')), false);
     const sourcesText = runCli(['sources', '--store', storeFolder], env);

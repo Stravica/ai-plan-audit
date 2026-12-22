@@ -6,6 +6,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
 import { prepareCursorFixture } from './cursor-fixture.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 const fixtureRoot = path.resolve('packages', 'engine', 'src', 'readers', 'cursor', 'fixtures', '3.30.14');
@@ -93,7 +94,7 @@ test('Cursor unknown token lines are retained and re-parsed after a reader upgra
     };
     const scan = spawnSync(process.execPath, [bin, 'scan', '--vendor', 'cursor', '--store', storeFolder, '--json'], {
       encoding: 'utf8',
-      env,
+      env: spawnEnv(env),
     });
     assert.equal(scan.status, 0, scan.stderr);
     const totals = JSON.parse(await readFile(path.join(fixtureRoot, 'totals.json'), 'utf8')) as {

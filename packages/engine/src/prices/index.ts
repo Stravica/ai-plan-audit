@@ -1,4 +1,4 @@
-import snapshotData from './snapshots/p-0002.json' with { type: 'json' };
+import snapshotData from './snapshots/p-0003.json' with { type: 'json' };
 import type { StoreRecord } from '../store/index.js';
 
 export interface UnitPrices {

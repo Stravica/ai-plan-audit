@@ -44,7 +44,7 @@ export function renderVerbHelp(verb: VerbDefinition, storeOverride?: string, man
     ...verb.flags.map(formatFlag),
     'Exit codes:',
     `  ${exitCodeLine}`,
-    `Source of truth: the store at ${storePath}; README "${verb.name}"`,
+    `Source of truth: the store at ${storePath}; https://github.com/Stravica/ai-plan-audit/blob/HEAD/docs/reference.md#${verb.name.replaceAll(' ', '-')}`,
   ];
   if (manual) {
     lines.push('', 'Notes:', ...verb.notes.map((note) => `  ${note}`));

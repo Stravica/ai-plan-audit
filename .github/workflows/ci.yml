@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  AIPLANAUDIT_UPDATE_CHECK: 'off'
+
 jobs:
   ubuntu-npm-10:
     name: ubuntu npm 10

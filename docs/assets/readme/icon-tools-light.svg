@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-labelledby="title">
+  <rect x="10" y="10" width="76" height="76" rx="22" fill="#eaecf1"/>
+  <title id="title">Coding tool usage</title>
+  <g fill="none" stroke="#2b4ea2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="26" y="26" width="32" height="28" rx="4" fill="#fffefa"/>
+    <rect x="32" y="34" width="32" height="28" rx="4" fill="#fffefa"/>
+    <rect x="38" y="42" width="32" height="28" rx="4" fill="#fffefa"/>
+    <path d="M38 50h32M50 56l-4 4 4 4m8-8 4 4-4 4"/>
+  </g>
+</svg>

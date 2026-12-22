@@ -12,6 +12,7 @@ import { cursorCoverageSentences } from '../../engine/src/readers/cursor/coverag
 import { formatReceipt } from '../src/verbs/receipt.js';
 import { formatReportCsv, formatReportTable } from '../src/verbs/report.js';
 import { prepareCursorFixture } from './cursor-fixture.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 const fixtureRoot = path.resolve('packages', 'engine', 'src', 'readers', 'cursor', 'fixtures', '3.30.14');
@@ -19,7 +20,7 @@ const usageFile = path.resolve('packages', 'engine', 'src', 'readers', 'cursor',
 const options: ReportOptions = { by: 'day', tree: false };
 
 function runCli(args: string[], env: NodeJS.ProcessEnv) {
-  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env });
+  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: spawnEnv(env) });
 }
 
 const heldFrom = (coverage: Coverage): Record<string, string | null> =>

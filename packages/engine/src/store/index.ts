@@ -130,6 +130,9 @@ export interface Store {
   insertRecord(record: StoreRecord): boolean;
   upsertRecord(record: StoreRecord): RecordWriteResult;
   insertRawEvent(event: RawEvent): void;
+  removeRecord(id: string): void;
+  removeQuotaObservation(id: string): void;
+  markNotRecord(event: Pick<RawEvent, 'vendor' | 'sourceFile' | 'sourceOffset'>): void;
   getCursor(sourceFile: string): Cursor | undefined;
   putCursor(cursor: Cursor): void;
   records(): StoreRecord[];
@@ -440,6 +443,19 @@ export async function openStore(options: OpenStoreOptions = {}): Promise<Store> 
           (vendor, sourceFile, sourceOffset, sniffedVersion, readerVersion, eventKind, becameRecord, envelope)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [event.vendor, event.sourceFile, event.sourceOffset, event.sniffedVersion,
           event.readerVersion, event.eventKind, event.becameRecord ? 1 : 0, event.envelope]);
+      },
+      removeRecord(id) {
+        if (readonly) throw new Error('store is read-only');
+        active.run('DELETE FROM records WHERE id = ?', [id]);
+      },
+      removeQuotaObservation(id) {
+        if (readonly) throw new Error('store is read-only');
+        active.run('DELETE FROM quotaObservations WHERE quotaObservationId = ?', [id]);
+      },
+      markNotRecord(event) {
+        if (readonly) throw new Error('store is read-only');
+        active.run('UPDATE rawEvents SET becameRecord = 0 WHERE vendor = ? AND sourceFile = ? AND sourceOffset = ?',
+          [event.vendor, event.sourceFile, event.sourceOffset]);
       },
       getCursor(sourceFile) {
         return active.get<Cursor>('SELECT sourceFile, size, mtime, byteOffset, readerVersion FROM cursors WHERE sourceFile = ?', [sourceFile]);

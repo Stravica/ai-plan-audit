@@ -5,8 +5,9 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { openStore, type StoreRecord } from '../../engine/src/store/index.js';
-import { TELEMETRY_SEND_ENABLED, telemetryFields, type TelemetryPayload } from '../../engine/src/telemetry/index.js';
+import { telemetryFields, type TelemetryPayload } from '../../engine/src/telemetry/index.js';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 
@@ -14,7 +15,7 @@ function run(args: string[], root: string, environment: NodeJS.ProcessEnv = {}) 
   return spawnSync(process.execPath, [bin, ...args], {
     encoding: 'utf8',
     timeout: 10_000,
-    env: {
+    env: spawnEnv({
       ...process.env,
       HOME: root,
       USERPROFILE: root,
@@ -24,7 +25,7 @@ function run(args: string[], root: string, environment: NodeJS.ProcessEnv = {}) 
       CODEX_HOME: path.join(root, 'codex'),
       AIPLANAUDIT_HOME: path.join(root, 'audit'),
       ...environment,
-    },
+    }),
   });
 }
 
@@ -83,7 +84,6 @@ test('Cursor records appear in the exact telemetry payload while sending stays o
       const environment = { AIPLANAUDIT_TEST_TELEMETRY_BASE_URL: `http://127.0.0.1:${address.port}` };
       const status = run(['telemetry', 'status', '--json', '--store', storeOverride], root, environment);
       assert.equal(status.status, 0, status.stderr);
-      assert.equal(TELEMETRY_SEND_ENABLED, false);
       assert.equal(requests, 0, `telemetry made ${requests} requests`);
 
       const shown = run(['telemetry', 'show', '--json', '--store', storeOverride], root, environment);

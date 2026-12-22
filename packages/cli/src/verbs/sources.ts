@@ -16,7 +16,7 @@ export interface SourcesDocument {
   store: { path: string; status: 'found' | 'missing'; access: 'read-only; only stores from earlier test releases are upgraded first' };
   vendorVersions: Array<{ vendor: string; detected: string[]; readerVersion: string | null; status: 'available' | 'not yet'; coverage?: string[] }>;
   networkEndpoints: string[];
-  networkSummary: 'prices --check makes a network request. Telemetry sending and update checks are off in this build';
+  networkSummary: 'prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them';
   namedFiles: string[];
   copiedNotSaved: string[];
   cursorDatabaseCopy: string;
@@ -41,9 +41,9 @@ export const CURSOR_COPIED_NOT_SAVED = [
   'Cursor account email',
 ];
 
-export const CURSOR_DATABASE_COPY = "The whole Cursor state.vscdb is copied on this machine before queries run. The copy goes in the data folder's vendor-copies sub-folder. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and, on macOS and Linux, name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
+export const CURSOR_DATABASE_COPY = "The whole Cursor state.vscdb is copied on this machine before queries run. The copy goes in the data folder's vendor-copies sub-folder. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
 
-export const CODEX_DATABASE_COPY = "Where logs_2.sqlite exists, each Codex scan copies it whole with any -wal and -shm files. The copy goes in the data folder's vendor-copies sub-folder. The query returns only thread_id and service_tier from logs rows to fill in service tiers on usage records. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and, on macOS and Linux, name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
+export const CODEX_DATABASE_COPY = "Where logs_2.sqlite exists, each Codex scan copies it whole with any -wal and -shm files. The copy goes in the data folder's vendor-copies sub-folder. The query returns only thread_id and service_tier from logs rows to fill in service tiers on usage records. The tool tries to remove the copy and reports any failure with its folder on stderr. Later runs that make a copy or open the store for writing try to remove leftover folders made by the tool, excluding those with other files or a process that appears to be running. Leftover folders can outlast the next scan; stderr and doctor count them and name any run folders that cannot be opened. If vendor-copies cannot be opened or listed, stderr and doctor report its path and error code instead of a count.";
 
 export const READ_NOT_KEPT = [
   'Claude Code prompt and reply text: transcript lines are parsed whole; only usage fields and related metadata are kept.',
@@ -85,9 +85,9 @@ export async function sourcesResult(storeOverride?: string): Promise<SourcesDocu
         status: 'available', ...(cursorCoverage.length > 0 ? { coverage: cursorCoverage } : {}) },
     ],
     networkEndpoints: [PRICE_CHECK_URLS.litellm, PRICE_CHECK_URLS.modelsDev, TELEMETRY_ENDPOINT, RELEASE_FEED_URL],
-    networkSummary: 'prices --check makes a network request. Telemetry sending and update checks are off in this build',
+    networkSummary: 'prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them',
     namedFiles: ['reconcile --ccusage reads the named ccusage daily JSON file and scans vendor files first unless --no-scan is passed',
-      'Update checks are off in this build, so update-check.json is not written', ...CURSOR_USAGE_FILE_READ],
+      'update-check.json records the check time and any newer version on your machine only, unless checks are off', ...CURSOR_USAGE_FILE_READ],
     copiedNotSaved: CURSOR_COPIED_NOT_SAVED,
     cursorDatabaseCopy: CURSOR_DATABASE_COPY,
     codexDatabaseCopy: CODEX_DATABASE_COPY,

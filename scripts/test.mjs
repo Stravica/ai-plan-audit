@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 function runNode(args) {
   const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
@@ -23,6 +24,13 @@ async function findTests(folder) {
 }
 
 const tests = await findTests(path.join('dist-test', 'packages'));
+// Every test process, and every CLI child it spawns, loads the network guard: no connection to a non-loopback host.
+const networkGuard = `--import ${pathToFileURL(path.resolve('packages', 'cli', 'test', 'process-network-guard.mjs')).href}`;
+process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, networkGuard].filter(Boolean).join(' ');
+// CI sets AIPLANAUDIT_UPDATE_CHECK=off for each workflow; no runner inherits it or DO_NOT_TRACK, so CI and a local run
+// run the same suite. Each test sets an opt-out for its own child where it means one.
+delete process.env.AIPLANAUDIT_UPDATE_CHECK;
+delete process.env.DO_NOT_TRACK;
 runNode(['--test', '--test-concurrency=1', ...tests]);
 runNode(['--test', '--test-concurrency=1', 'services/aggregate/src/index.test.js']);
 runNode(['--test', '--test-concurrency=1', 'scripts/maintainer-check.test.mjs']);

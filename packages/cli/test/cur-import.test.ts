@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { openStore, storeDigest, type StoreRecord } from '../../engine/src/store/index.js';
 import { prepareCursorFixture } from './cursor-fixture.js';
+import { spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 const fixtureFolder = path.resolve('packages', 'engine', 'src', 'readers', 'cursor', 'fixtures');
@@ -39,7 +40,7 @@ async function withCliFixture(run: (fixture: CliFixture) => Promise<void>): Prom
   try {
     await run({
       root, store, env,
-      run: (args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env }),
+      run: (args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: spawnEnv(env) }),
     });
   } finally {
     await rm(root, { recursive: true, force: true });

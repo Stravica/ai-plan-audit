@@ -1,6 +1,6 @@
 # Aggregate telemetry fields
 
-Telemetry choice is on by default. With the choice on, `telemetry status`, `telemetry on` and bare `telemetry` queue at most one snapshot per UTC calendar day. Other commands do not queue snapshots in this build. Sending is off, so queued snapshots stay in `telemetry-queue.json` beside `store.db`. Run `telemetry show` to view the earliest queued snapshot, or a payload built from your store if the queue is empty. It does not queue or send a snapshot. `telemetry off` saves the off choice, clears queued snapshots and replaces the random install id.
+Telemetry choice is on by default. With the choice on, `telemetry status`, `telemetry on` and bare `telemetry` queue at most one snapshot per UTC calendar day. Ordinary commands also queue snapshots after their output, with at most one send run per UTC day posting one snapshot for each UTC day: today's and any kept ones, oldest first. The queue is stored in `telemetry-queue.json` beside your store. Run `telemetry show` to view every document the next send run would post, in send order, with today's snapshot built in UTC. It does not queue or send a snapshot. `telemetry off` saves the off choice, clears queued snapshots and replaces the random install id.
 
 The top-level payload allow-list is defined by `telemetryFields` in `packages/engine/src/telemetry/index.ts`:
 
@@ -14,13 +14,13 @@ The top-level payload allow-list is defined by `telemetryFields` in `packages/en
 | `vendorsPresent` | Sorted vendor names represented in the store |
 | `models` | Token and API-equivalent USD ranges for each vendor and model. Model names are kept if listed in the shipped price snapshot or matching `[a-z0-9.-]{1,64}`. Other names use `other`. Missing models use `unknown`. USD is `null` if any row is unpriced. |
 | `quotaExchangeRateBuckets` | A tokens-per-percent range for each reported quota series and model |
-| `daysHistoryHeld` | The exact inclusive span of local calendar days held in the store, using your machine's time zone |
+| `daysHistoryHeld` | The exact span of UTC calendar days held in the store, including the first and last days |
 
 `models` rows contain only `vendor`, `model`, `tokenBucket` and `apiUsdBucket`. An unpriced model has a null API-equivalent USD bucket. The readers do not store a plan name, so this version never adds one to a payload.
 
 `quotaExchangeRateBuckets` rows contain only `vendor`, `windowLabel`, `model` and `tokensPerPercentBucket`.
 
-The queue keeps `calendarDay` beside each payload to enforce the limit of one snapshot per UTC calendar day. The queue contains no clock time. Nothing is sent in this build.
+The queue keeps `calendarDay` beside each payload to enforce the limit of one snapshot per UTC calendar day. The queue contains no clock time. With telemetry on, sending runs at most once per UTC day and posts one queued snapshot for each UTC day: today's and any kept ones, oldest first.
 
 Token totals and quota exchange rates use these buckets:
 

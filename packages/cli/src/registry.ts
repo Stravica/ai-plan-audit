@@ -25,7 +25,7 @@ const help: FlagDefinition = { name: '-h, --help', description: 'show structured
 const yes: FlagDefinition = { name: '--yes', description: 'confirm the settings edit without a terminal prompt' };
 const version: FlagDefinition = { name: '--version', description: 'print the bare package version' };
 const check: FlagDefinition = { name: '--check', description: 'compare the snapshot with the two cross-check sources' };
-const feedCheck: FlagDefinition = { name: '--check', description: 'show that update checks are off in this build' };
+const feedCheck: FlagDefinition = { name: '--check', description: 'check for a newer version unless checks are off' };
 const failOn: FlagDefinition = { name: '--fail-on', value: '<severity>', description: 'exit 2 at info, warn or error severity' };
 const vendor: FlagDefinition = { name: '--vendor', value: '<v>', description: 'filter to claude, codex or cursor' };
 const reporting: FlagDefinition[] = [
@@ -52,8 +52,9 @@ export const environmentDefinitions = [
   { name: 'AIPLANAUDIT_HOME', description: 'use this folder for the local store and CLI files' },
   { name: 'AIPLANAUDIT_FORCE_WASM=1', description: 'force the bundled WASM SQLite fallback' },
   { name: 'AIPLANAUDIT_TEST_COPY_FAILURE=ENOSPC', description: '  make a copy fail as if the disk were full, for tests' },
-  { name: 'AIPLANAUDIT_TELEMETRY=off', description: 'any telemetry command run with it set saves the off choice' },
-  { name: 'DO_NOT_TRACK=1', description: 'any telemetry command run with it set saves the off choice' },
+  { name: 'AIPLANAUDIT_TELEMETRY=off', description: 'saves telemetry as off when you run any command except statusline' },
+  { name: 'DO_NOT_TRACK=1', description: 'stops update checks; saves telemetry as off when you run any command except statusline' },
+  { name: 'AIPLANAUDIT_UPDATE_CHECK=off', description: '  stops all update checks while set; saves no choice' },
   { name: 'CLAUDE_CONFIG_DIR', description: 'replace default Claude homes, split by the OS path delimiter' },
   { name: 'CODEX_HOME', description: 'replace the default Codex home, split by the OS path delimiter' },
 ];
@@ -105,12 +106,12 @@ export const verbRegistry: VerbDefinition[] = [
     examples: ['aiplanaudit scan', 'aiplanaudit scan --vendor claude --json'],
   },
   {
-    name: 'sources', command: ['sources'], summary: 'list local sources, the store and the never-read policy',
+    name: 'sources', command: ['sources'], summary: 'list local sources, the store and what is never taken, kept or sent',
     forms: ['aiplanaudit sources [--json] [--quiet] [--store <dir>]'],
     flags: [json, quiet, store, help, version],
     notes: [
       'This reads the location table and store metadata only, never transcript contents.',
-      'prices --check makes a network request when you run it. Telemetry sending and update checks are off in this build.',
+      'prices --check makes a network request when you run it. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them.',
       `${CURSOR_BEST_EFFORT_SENTENCE}. Without --account or --machine, imported billed figures replace local log counts within each imported span.`,
     ],
     examples: ['aiplanaudit sources', 'aiplanaudit sources --json'],
@@ -127,17 +128,17 @@ export const verbRegistry: VerbDefinition[] = [
     flags: [json, quiet, store, help, version],
     notes: [
       'Running telemetry without an action means telemetry status. The choice is on by default. With the choice on, telemetry status, telemetry on and bare telemetry queue at most one snapshot per UTC calendar day.',
-      'telemetry show prints the earliest queued snapshot, or an aggregate payload built from your store if the queue is empty. It does not queue or send a snapshot.',
+      'telemetry show prints every document the next send run would post, byte for byte, in send order with today built in UTC. It does not queue or send a snapshot.',
       'telemetry off saves the off choice, clears queued snapshots and replaces the random install id.',
-      'Sending is off in this build. Queued snapshots stay local.',
-      'With DO_NOT_TRACK=1 or AIPLANAUDIT_TELEMETRY=off set, any telemetry command saves the off choice. After you unset the variable, the choice stays off until you run telemetry on. Setting either variable does not clear queued snapshots. Other commands do not save the off choice.',
+      'With your choice on, at most one send run per UTC day after ordinary command output posts queued snapshots, one for each UTC day (today and any kept days). Telemetry commands never send snapshots.',
+      'With DO_NOT_TRACK=1 or AIPLANAUDIT_TELEMETRY=off set, any telemetry command saves the off choice. After you unset the variable, the choice stays off until you run telemetry on. Setting either variable does not clear queued snapshots. Other commands except statusline also save the off choice.',
     ],
     examples: ['aiplanaudit telemetry show --json', 'aiplanaudit telemetry off'],
   },
   {
     name: 'report', command: ['report'], summary: 'report tokens and API-equivalent cost from the store',
-    forms: ['aiplanaudit report [--by <day|week|month|model|session|project>] [--tree] [reporting flags]'],
-    flags: [...reporting, { name: '--by', value: '<group>', description: 'day, week, month, model, session or project' }, { name: '--tree', description: 'group sessions as a subagent tree' }],
+    forms: ['aiplanaudit report [--by <day|week|month|model|session|project>] [reporting flags]'],
+    flags: [...reporting, { name: '--by', value: '<group>', description: 'day, week, month, model, session or project' }],
     notes: [
       'The default grouping is day. Local day boundaries apply unless --tz overrides them.',
       'An idle gap is a gap over 30 minutes between consecutive records in one session; idleGaps counts those gaps.',
@@ -145,7 +146,7 @@ export const verbRegistry: VerbDefinition[] = [
       'A model or tier without a matching snapshot row is unpriced, never zero.',
       'The filtered record window is read once and shared with the receipt.',
     ],
-    examples: ['aiplanaudit report --by model --json', 'aiplanaudit report --tree --no-scan'],
+    examples: ['aiplanaudit report --by model --json'],
   },
   {
     name: 'quota', command: ['quota'], summary: 'show quota windows exactly as each vendor reported them',
@@ -172,7 +173,7 @@ export const verbRegistry: VerbDefinition[] = [
     notes: [
       'Every snapshot row names its model, tier, context condition, unit rates, source URL and retrieval date.',
       'Models seen in the store without a matching row are listed as unpriced, never zero.',
-      '--check is the only network path: it compares with LiteLLM and models.dev and does not change the snapshot.',
+      'Like sending telemetry, --check uses the network: it compares with LiteLLM and models.dev and does not change the snapshot.',
       'Each check source has a 25-second deadline and a 16 MiB response limit; failed sources are also named on stderr.',
     ],
     examples: ['aiplanaudit prices --json --no-scan', 'aiplanaudit prices --check'],
@@ -224,7 +225,7 @@ export const verbRegistry: VerbDefinition[] = [
       'Filters run in the database query and JSON, CSV and NDJSON rows stream as they are read.',
       'HTML is one local file with no network requests or executable script; its embedded JSON is aiplanaudit.report.v1.',
       'HTML uses the same record filters, ignores --all, and stores its report receipt through one short best-effort write.',
-      'HTML output is written in pieces. Its visible session tree shows at most 200 rows. With --full-session-ids, every session row is kept in embedded JSON.',
+      'HTML output is written in pieces. With --full-session-ids, every session row is kept in embedded JSON.',
       'In HTML output, embedded report data omits session rows by default. With --full-session-ids, that data includes all session rows with full session ids and machine ids.',
       'Export output goes to stdout. To save it, use aiplanaudit export > usage.json. In Windows PowerShell 5.1, > writes UTF-16LE. In that version, Out-File -Encoding utf8 adds a byte-order mark. In PowerShell 7, > writes UTF-8 without a byte-order mark.',
     ],
@@ -255,9 +256,9 @@ export const verbRegistry: VerbDefinition[] = [
     forms: ['aiplanaudit update [--json] [--quiet] [--store <dir>]'],
     flags: [json, quiet, store, help, version],
     notes: [
-      'Update checks are off in this build. This command makes no network request.',
+      'This command requests the release file (10 second limit). With AIPLANAUDIT_UPDATE_CHECK=off or DO_NOT_TRACK=1 set, it skips the request and names the variable.',
       'Local raw events written by older readers are retried and successful events become records.',
-      'This build does not check which raw events newer readers could retry.',
+      'After reading the release file, this command lists your raw events that newer readers could parse again.',
       'There is no --apply flag. Install updates through npm.',
     ],
     examples: ['aiplanaudit update', 'aiplanaudit update --json'],
@@ -267,8 +268,8 @@ export const verbRegistry: VerbDefinition[] = [
     forms: ['aiplanaudit version [--check] [--json] [--store <dir>]'], flags: [...globalFlags, feedCheck],
     notes: [
       'The store schema number reflects the latest applied migration. The output says "no store yet" if the store is missing or its schema version is not an integer.',
-      'This command does not scan or use the network in this build. It can write to your store when upgrading an older schema.',
-      'With --check, this command reports that update checks are off in this build. No network request is made.',
+      'After showing your version, this command may check for updates. It can write to your store when upgrading an older schema.',
+      'With --check, this command requests the release file and reports any newer version (10 second limit). With AIPLANAUDIT_UPDATE_CHECK=off or DO_NOT_TRACK=1 set, it skips the request and names the variable.',
     ],
     examples: ['aiplanaudit version', 'aiplanaudit version --check --json'],
   },
@@ -278,7 +279,7 @@ export const verbRegistry: VerbDefinition[] = [
     notes: [
       'Reports each vendor path and reader version, unknown and unparsed counts, store schema, driver, read-only integrity, size and lock state.',
       'Reports capture failures by kind and the local price snapshot age. A snapshot older than 30 days is a warning.',
-      'Update checks are off in this build. Doctor reports that state without a network request.',
+      'This command requests the release file (10 second limit) and reports the result on the Feed line. With AIPLANAUDIT_UPDATE_CHECK=off or DO_NOT_TRACK=1 set, it skips the request and names the variable.',
       '--fail-on uses the shared info, warn and error ordering and exits 2 when a finding meets the threshold.',
       'Doctor does not create a folder or file.',
     ],

@@ -7,12 +7,13 @@ import { captureCountersPath, installRecordPath, type StatuslineInstallRecord } 
 import { withSettingsEnvironment } from '../../../engine/src/test-helpers.js';
 import { openStore } from '../../../engine/src/store/index.js';
 import { doctorResult } from './doctor.js';
+import { spawnEnv } from '../../test/spawn-env.js';
 
 const cliBin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 
 function runDoctor(store: string, env: NodeJS.ProcessEnv, ...args: string[]) {
   return spawnSync(process.execPath, [cliBin, 'doctor', '--store', store, '--json', ...args], {
-    encoding: 'utf8', env,
+    encoding: 'utf8', env: spawnEnv(env),
   });
 }
 

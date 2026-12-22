@@ -27,7 +27,7 @@ export async function versionResult(store?: string, check = false): Promise<Vers
     schema: 'aiplanaudit.version.v1', version: await packageVersion(), nodeVersion: process.version,
     os: `${os.platform()} ${os.release()} (${os.arch()})`,
     storeSchema: inspected.schemaVersion ?? 'no store yet', storePath: inspected.path,
-    ...(check ? { check: await checkForUpdate({ currentVersion: await packageVersion(), enabled: FEED_CHECK_ENABLED }) } : {}),
+    ...(check ? { check: await checkForUpdate({ currentVersion: await packageVersion(), enabled: FEED_CHECK_ENABLED, environment: process.env }) } : {}),
   };
 }
 

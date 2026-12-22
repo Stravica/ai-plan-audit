@@ -8,6 +8,7 @@ import test from 'node:test';
 import { openStore, type StoreRecord } from '../../engine/src/store/index.js';
 import { sendTelemetryQueue } from '../../engine/src/telemetry/index.js';
 import { withTempFolder } from '../../engine/src/test-helpers.js';
+import { sinkRequests, spawnEnv } from './spawn-env.js';
 
 const bin = path.resolve('packages', 'cli', 'bin', 'aiplanaudit.js');
 
@@ -17,8 +18,8 @@ function run(args: string[], root: string, extraEnvironment: NodeJS.ProcessEnv =
   const codex = path.join(root, 'codex');
   return spawnSync(process.execPath, [bin, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex,
-      AIPLANAUDIT_HOME: store, ...extraEnvironment },
+    env: spawnEnv({ ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex,
+      AIPLANAUDIT_HOME: store, ...extraEnvironment }),
   });
 }
 
@@ -51,7 +52,7 @@ test('telemetry bare noun defaults to status and JSON is one document', async ()
     const document = JSON.parse(result.stdout) as { schema: string; choice: string; effective: string; queueCount: number };
     assert.equal(document.schema, 'aiplanaudit.telemetry-status.v1');
     assert.equal(document.choice, 'on');
-    assert.equal(document.effective, 'off');
+    assert.equal(document.effective, 'on');
     assert.equal(document.queueCount, 1);
     assert.equal(result.stdout.trim().includes('\n'), false);
   });
@@ -69,7 +70,7 @@ test('telemetry show prints the exact allow-listed next payload', async () => {
     ]);
     const table = run(['telemetry', 'show'], root);
     assert.equal(table.status, 0, table.stderr);
-    assert.match(table.stdout, /^This telemetry data stays local in this build\.\n/);
+    assert.ok(table.stdout.startsWith('These are all documents your next send run would post, byte for byte, oldest day first, with today defined in UTC.\n'), table.stdout.slice(0, 120));
   });
 });
 
@@ -136,7 +137,7 @@ test('telemetry off clears the queue, persists choice and mints a new install id
     await assert.rejects(readFile(queue));
     const on = JSON.parse(run(['telemetry', 'on', '--json'], root).stdout) as { choice: string; effective: string; queueCount: number };
     assert.equal(on.choice, 'on');
-    assert.equal(on.effective, 'off');
+    assert.equal(on.effective, 'on');
     assert.equal(on.queueCount, 1);
   });
 });
@@ -166,5 +167,31 @@ test('telemetry forms reject unknown flags with usage exit 1 and empty stdout', 
     assert.equal(unreadable.status, 3);
     assert.equal(unreadable.stdout, '');
     assert.match(unreadable.stderr, /JSON/);
+  });
+});
+
+test('TQ1: telemetry status keeps at most 31 queued snapshots, none older than 30 days, and sends nothing', async () => {
+  await withTempFolder(async (root) => {
+    // Days are UTC and relative to today, so the test holds on any date.
+    const utcDay = (daysBefore: number): string => new Date(Date.now() - daysBefore * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const first = run(['telemetry', 'status', '--json'], root);
+    assert.equal(first.status, 0, first.stderr);
+    const queueFile = path.join(root, 'store', 'telemetry-queue.json');
+    const seeded = JSON.parse(await readFile(queueFile, 'utf8')) as { schema: string; snapshots: Array<{ calendarDay: string; payload: Record<string, unknown> }> };
+    const payload = seeded.snapshots[0]?.payload;
+    assert.ok(payload);
+    // 40 snapshots from 45 to 6 days ago: 15 of them older than 30 days.
+    const days = Array.from({ length: 40 }, (_, index) => utcDay(45 - index));
+    await writeFile(queueFile, `${JSON.stringify({ ...seeded, snapshots: days.map((calendarDay) => ({ calendarDay, payload: { ...payload, calendarDay } })) })}\n`);
+    const before = await sinkRequests();
+    const result = run(['telemetry', 'status', '--json'], root);
+    assert.equal(result.status, 0, result.stderr);
+    const document = JSON.parse(result.stdout) as { queueCount: number };
+    assert.ok(document.queueCount <= 31, `queueCount ${document.queueCount}`);
+    const queue = JSON.parse(await readFile(queueFile, 'utf8')) as { snapshots: Array<{ calendarDay: string }> };
+    const oldest = utcDay(30);
+    const stale = queue.snapshots.filter((snapshot) => snapshot.calendarDay < oldest).map((snapshot) => snapshot.calendarDay);
+    assert.deepEqual(stale, [], 'the queue holds snapshots older than 30 days');
+    assert.equal(await sinkRequests(), before);
   });
 });

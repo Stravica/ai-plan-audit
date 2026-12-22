@@ -73,7 +73,8 @@ try {
     env: { ...process.env, HOME: root, USERPROFILE: root, AIPLANAUDIT_HOME: auditHome,
       CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome, PATH: pathValue,
       AIPLANAUDIT_TEST_TELEMETRY_BASE_URL: `http://127.0.0.1:${telemetryAddress.port}`,
-      AIPLANAUDIT_TEST_FEED_BASE_URL: `http://127.0.0.1:${telemetryAddress.port}` },
+      // The update check is switched off here (UC11), so no feed request ever lands on the telemetry counter.
+      AIPLANAUDIT_UPDATE_CHECK: 'off' },
     shell: process.platform === 'win32',
   };
   const version = run(installedBin, ['--version'], commandOptions);
@@ -124,7 +125,7 @@ try {
     throw new Error('packed HTML export forms did not keep equal totals');
   }
   const telemetryStatus = JSON.parse(run(installedBin, ['telemetry', 'status', '--json'], commandOptions).stdout);
-  if (telemetryStatus.schema !== 'aiplanaudit.telemetry-status.v1' || telemetryStatus.effective !== 'off') {
+  if (telemetryStatus.schema !== 'aiplanaudit.telemetry-status.v1' || telemetryStatus.effective !== 'on') {
     throw new Error('packed telemetry status was invalid');
   }
   const telemetryPayload = JSON.parse(run(installedBin, ['telemetry', 'show', '--json'], commandOptions).stdout);
@@ -137,7 +138,14 @@ try {
   if (versionCheck.schema !== 'aiplanaudit.version.v1' || versionCheck.check?.status !== 'disabled') {
     throw new Error('packed version check output was invalid');
   }
-  if (telemetryRequests !== 0) throw new Error('packed inert network commands made a request');
+  // scan showed the first-run notice and sent nothing; quota, the second ordinary run, made the day's one send run.
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 100));
+  if (telemetryRequests !== 1) throw new Error(`packed ordinary commands made ${telemetryRequests} telemetry requests, expected 1`);
+  const doNotTrackOptions = { ...commandOptions, env: { ...commandOptions.env, AIPLANAUDIT_HOME: path.join(root, 'home-do-not-track'), DO_NOT_TRACK: '1' } };
+  run(installedBin, ['scan', '--json'], doNotTrackOptions);
+  run(installedBin, ['quota', '--json', '--no-scan'], doNotTrackOptions);
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 100));
+  if (telemetryRequests !== 1) throw new Error('packed ordinary commands with DO_NOT_TRACK=1 made a telemetry request');
   const allExport = run(installedBin, ['export', '--all', '--format', 'json'], commandOptions);
   const exportFile = path.join(root, 'all-export.data');
   await writeFile(exportFile, allExport.stdout);
@@ -153,8 +161,15 @@ try {
   const doctor = JSON.parse(run(installedBin, ['doctor', '--json'], commandOptions).stdout);
   if (!doctor.store?.driver) throw new Error('packed doctor did not report a driver');
   if (doctor.store.integrityCheck !== 'ok' || doctor.store.sizeBytes <= 0) throw new Error('packed doctor did not report healthy store facts');
-  if (doctor.priceSnapshot?.id !== 'p-0002' || doctor.feed?.status !== 'disabled') {
-    throw new Error('packed doctor did not report price and feed facts');
+  if (doctor.feed?.status !== 'disabled') throw new Error('packed doctor did not report feed facts');
+  // SC1 and SC5 are collected and thrown together at the end, so neither hides the other or a later check.
+  const candidateProblems = [];
+  if (doctor.priceSnapshot?.id !== 'p-0003') {
+    candidateProblems.push(`SC1: packed doctor names price snapshot ${doctor.priceSnapshot?.id}, expected p-0003`);
+  }
+  const licenceHolder = (await readFile(path.join(installedPackage, 'LICENSE'), 'utf8')).split(/\r?\n/)[2];
+  if (licenceHolder !== 'Copyright (c) 2026 Stravica Works Ltd') {
+    candidateProblems.push(`SC5: packed LICENSE line 3 reads "${licenceHolder}"`);
   }
   if (!Array.isArray(doctor.findings)) throw new Error('packed doctor findings were invalid');
   const payload = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 11 }, seven_day: { used_percentage: 22 } } });
@@ -188,6 +203,49 @@ try {
     settingsRoundTripEqual = createHash('sha256').update(restored).digest('hex') === beforeHash;
     if (!settingsRoundTripEqual) throw new Error('packed settings round trip changed bytes');
   }
+  // UC9-refuse (ruling 53 item 4): no packed text file (no NUL byte), read from the installed copy, still says update
+  // checks are off. The sentences are the words file's text today of every changed and split entry, carried by script
+  // from the approved words file as packages/cli/test/update-check-words.test.ts carries them in its `stale` list.
+  const staleUpdateCheck = [
+    "show that update checks are off in this build",
+    "any telemetry command run with it set saves the off choice",
+    "With DO_NOT_TRACK=1 or AIPLANAUDIT_TELEMETRY=off set, any telemetry command saves the off choice. After you unset the variable, the choice stays off until you run telemetry on. Setting either variable does not clear queued snapshots. Other commands do not save the off choice.",
+    "Update checks are off in this build. This command makes no network request.",
+    "This build does not check which raw events newer readers could retry.",
+    "This command does not scan or use the network in this build. It can write to your store when upgrading an older schema.",
+    "With --check, this command reports that update checks are off in this build. No network request is made.",
+    "Update checks are off in this build. Doctor reports that state without a network request.",
+    "Update checks are off in this build and make no network request",
+    "Update checks are off in this build, so update-check.json is not written",
+    "This build did not check which raw events could be parsed again with newer parsing code.",
+    "Update checks are off in this build.",
+    "The daily update check already ran.",
+    "Update checks are off.",
+    "Update checks are off in this build because `FEED_CHECK_ENABLED` is false. No flag, environment variable or file can change that. The configured release feed address is `https://aiplanaudit.app/releases.json`. The feed reader accepts only release metadata and reader version names. `update`, `version --check` and `doctor` make no release feed request. The daily check does not run, and `update-check.json` is not written. Release feed test overrides must use HTTP with `127.0.0.1` or `[::1]`.",
+    "When tests enable the daily check, `update-check.json` beside the store records the check time. It also records the newer release version, if one exists. The file contains no usage, identity, path or vendor content.",
+    "`doctor` upgrades stores from earlier test releases by writing under the store lock, then opens the store read-only, runs `PRAGMA quick_check`, measures the database and SQLite sidecar file sizes, and reads aggregate counts. It does not copy or expose stored event envelopes, and its feed line is a local stub that makes no network call.",
+    "The shipped price snapshot is local. Network requests come from sending telemetry and from `prices --check`, when you run it. It reads the LiteLLM model price JSON at `https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json`. It also reads the models.dev API JSON at `https://models.dev/api.json`. Both sources are used only to check prices. Each source has a 25-second deadline and a 16 MiB response limit. A failed source is named on stderr in every output format. A recognised response must contain at least one shipped model. The command prints differences and does not change the snapshot.",
+    "Update checks are off because `FEED_CHECK_ENABLED` is false.",
+    "No flag, environment variable or file can enable update checks.",
+    "`update`, `version --check` and `doctor` report that update checks are off without making a release feed request. The daily check does not run in this build. Tests can enable the feed reader. It accepts only `schema`, `version`, `date`, `minNode`, `notesUrl` and `adapters`. `notesUrl` must use HTTPS on the product domain. The `adapters` manifest covers Claude Code and Codex. It refuses bodies over 1 MiB and stops requests after 10 seconds. When tests enable the daily check, its state is written atomically to `update-check.json` beside the store. This happens at most once per 24 hours. Help, `--help`, bare `--version` and the statusline hook do not read or write this state.",
+    "`doctor` reads vendor location metadata, capture-failure counters and the local store. Its store integrity probe is `PRAGMA quick_check` on a read-only connection. It reports the packaged price snapshot age and the inert feed state. It makes no network call while the feed switch is off.",
+    "Network requests come from sending telemetry and from `prices --check`, when you run it.",
+  ];
+  const staleFound = [];
+  for (const name of fileNames) {
+    const bytes = await readFile(path.join(installedPackage, name));
+    if (bytes.includes(0)) continue;
+    const text = bytes.toString('utf8');
+    for (const sentence of staleUpdateCheck) if (text.includes(sentence)) staleFound.push(`${name}: ${sentence.slice(0, 60)}`);
+  }
+  if (staleFound.length > 0) {
+    process.stderr.write(`${staleFound.join('\n')}\n`);
+    throw new Error(`packed file still says update checks are off: ${staleFound[0]} (${staleFound.length} found)`);
+  }
+  // H2: no source map is packed. Only the collected SC1 and SC5 problems are thrown after this check.
+  const packedMaps = fileNames.filter((name) => name.endsWith('.map'));
+  if (packedMaps.length > 0) throw new Error(`packed tarball lists a source map: ${packedMaps.join(', ')}`);
+  if (candidateProblems.length > 0) throw new Error(candidateProblems.join('\n'));
   console.log(`pack smoke: 24 commands passed, version ${manifest.version}, driver ${doctor.store.driver}, records ${claude.recordsAdded}, Codex records ${codex.recordsAdded}, prices rows ${prices.rows.length}, reconcile rows ${reconcile.rows.length}, export rows ${exportRows}, share-safe and full-id HTML report JSON parsed, telemetry status and show, update and version check parsed with ${telemetryRequests} requests, import added ${importAdded}, re-import added ${reimportAdded}, import receipt ${imported.receiptId}, receipt reprinted, quota windows ${quotaWindows}, hook observations ${hookObservations}, settings round trip ${settingsRoundTripEqual}, LICENSE listed, README listed, tarball ${tarballName}`);
 } finally {
   if (telemetryServer) await new Promise((resolve) => telemetryServer.close(resolve));

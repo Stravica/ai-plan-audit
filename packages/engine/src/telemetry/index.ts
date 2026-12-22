@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Clock } from '../clock.js';
@@ -9,14 +9,19 @@ import { priceRecord, priceSnapshot } from '../prices/index.js';
 import { buildRate } from '../rate/index.js';
 import { localDay, openStore, type Store, type StoreRecord } from '../store/index.js';
 
-export const TELEMETRY_SEND_ENABLED = false;
+export const TELEMETRY_SEND_ENABLED = true;
 export const TELEMETRY_ENDPOINT = 'https://aiplanaudit.app/api/v1/aggregate';
 export const TELEMETRY_TEST_BASE_URL_VARIABLE = 'AIPLANAUDIT_TEST_TELEMETRY_BASE_URL';
+// The queue keeps at most this many snapshots, none dated more than TELEMETRY_QUEUE_MAX_AGE_DAYS before today in UTC,
+// the oldest day the aggregate service accepts.
+export const TELEMETRY_QUEUE_MAX_SNAPSHOTS = 31;
+export const TELEMETRY_QUEUE_MAX_AGE_DAYS = 30;
+// One wall-clock budget for a whole send, across the backlog.
+export const TELEMETRY_SEND_BUDGET_MS = 2_000;
 
 export const telemetryFields = [
   { key: 'schema', description: 'payload schema identifier' },
   { key: 'installId', description: 'random resettable installation identifier' },
-  // PLACEHOLDER COPY
   { key: 'calendarDay', description: 'snapshot UTC calendar date with no time' },
   { key: 'cliVersion', description: 'AI Plan Audit CLI version' },
   { key: 'osFamily', description: 'operating system family' },
@@ -106,7 +111,7 @@ function isTelemetryQuotaBucket(value: unknown): value is TelemetryQuotaBucket {
     && (value.model === null || typeof value.model === 'string') && isTokenBucket(value.tokensPerPercentBucket);
 }
 
-function isTelemetryPayload(value: unknown): value is TelemetryPayload {
+export function isTelemetryPayload(value: unknown): value is TelemetryPayload {
   return isObject(value) && hasExactKeys(value, telemetryPayloadKeys)
     && value.schema === 'aiplanaudit.telemetry.v1'
     && typeof value.installId === 'string' && typeof value.calendarDay === 'string'
@@ -270,10 +275,17 @@ export async function resetInstallId(storeOverride?: string): Promise<string> {
   } finally { await store.close(); }
 }
 
-export async function readTelemetryQueue(storeOverride?: string): Promise<TelemetryQueue> {
+export function capTelemetrySnapshots<T extends { calendarDay: string }>(snapshots: T[], now = Date.now()): T[] {
+  const oldest = new Date(now - TELEMETRY_QUEUE_MAX_AGE_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return snapshots.filter((snapshot) => snapshot.calendarDay >= oldest)
+    .sort((left, right) => left.calendarDay.localeCompare(right.calendarDay))
+    .slice(-TELEMETRY_QUEUE_MAX_SNAPSHOTS);
+}
+
+export async function readTelemetryQueue(storeOverride?: string, now = Date.now()): Promise<TelemetryQueue> {
   const queue = await readJson(queueFile(storeOverride), emptyQueue());
   if (queue.schema !== 'aiplanaudit.telemetry-queue.v1' || !Array.isArray(queue.snapshots)) throw new Error('telemetry queue has an unsupported shape');
-  return queue;
+  return { ...queue, snapshots: capTelemetrySnapshots(queue.snapshots, now) };
 }
 
 export function telemetryCalendarDay(clock: Clock = systemClock, timeZone?: string): string {
@@ -284,8 +296,9 @@ export async function queueTelemetrySnapshot(
   storeOverride: string | undefined,
   payload: TelemetryPayload,
   calendarDay = telemetryCalendarDay(),
+  now = Date.now(),
 ): Promise<boolean> {
-  const queue = await readTelemetryQueue(storeOverride);
+  const queue = await readTelemetryQueue(storeOverride, now);
   if (queue.snapshots.some((item) => item.calendarDay === calendarDay)) return false;
   if (!(await readTelemetryChoice(storeOverride)).enabled) return false;
   const store = await openStore({ ...(storeOverride ? { storeOverride } : {}), readonly: true });
@@ -293,10 +306,9 @@ export async function queueTelemetrySnapshot(
   try { installId = store.database.get<{ value: string }>("SELECT value FROM meta WHERE key = 'installId'")?.value; }
   finally { await store.close(); }
   if (installId !== payload.installId) return false;
-  queue.snapshots.push({ calendarDay, payload });
-  queue.snapshots.sort((left, right) => left.calendarDay.localeCompare(right.calendarDay));
+  queue.snapshots = capTelemetrySnapshots([...queue.snapshots, { calendarDay, payload }], now);
   await writeJsonAtomically(queueFile(storeOverride), queue);
-  return true;
+  return queue.snapshots.some((item) => item.calendarDay === calendarDay);
 }
 
 export async function clearTelemetryQueue(storeOverride?: string): Promise<void> {
@@ -318,9 +330,13 @@ export async function setTelemetryChoice(storeOverride: string | undefined, enab
   await writeJsonAtomically(choiceFile(storeOverride), choice);
 }
 
+// DO_NOT_TRACK set to anything but empty, 0 or false is an opt-out. AIPLANAUDIT_TELEMETRY set to anything but empty,
+// on, 1, true or yes is an opt-out, an unrecognised value included. Values are compared in any case, untrimmed.
 export function environmentOptOut(environment: NodeJS.ProcessEnv = process.env): 'DO_NOT_TRACK=1' | 'AIPLANAUDIT_TELEMETRY=off' | null {
-  if (environment.DO_NOT_TRACK === '1') return 'DO_NOT_TRACK=1';
-  if (environment.AIPLANAUDIT_TELEMETRY?.toLowerCase() === 'off') return 'AIPLANAUDIT_TELEMETRY=off';
+  const doNotTrack = environment.DO_NOT_TRACK?.toLowerCase();
+  if (doNotTrack !== undefined && !['', '0', 'false'].includes(doNotTrack)) return 'DO_NOT_TRACK=1';
+  const telemetry = environment.AIPLANAUDIT_TELEMETRY?.toLowerCase();
+  if (telemetry !== undefined && !['', 'on', '1', 'true', 'yes'].includes(telemetry)) return 'AIPLANAUDIT_TELEMETRY=off';
   return null;
 }
 
@@ -335,6 +351,13 @@ function endpoint(environment: NodeJS.ProcessEnv): string {
     throw new Error('telemetry test endpoint must use a loopback address');
   }
   return new URL('/api/v1/aggregate', parsed).toString();
+}
+
+// The store's install id as it stands now, read without creating one; telemetry off replaces it.
+async function readInstallId(storeOverride?: string): Promise<string | undefined> {
+  const store = await openStore({ ...(storeOverride ? { storeOverride } : {}), readonly: true });
+  try { return store.database.get<{ value: string }>("SELECT value FROM meta WHERE key = 'installId'")?.value; }
+  finally { await store.close(); }
 }
 
 export async function sendTelemetryQueue(options: {
@@ -352,24 +375,45 @@ export async function sendTelemetryQueue(options: {
     return { sent: 0, attempted: 0 };
   }
   if (!(await readTelemetryChoice(options.storeOverride)).enabled) return { sent: 0, attempted: 0 };
+  const installId = await readInstallId(options.storeOverride);
   const queue = await readTelemetryQueue(options.storeOverride);
   let sent = 0;
   let attempted = 0;
   const remaining: TelemetryQueue['snapshots'] = [];
-  for (const snapshot of queue.snapshots) {
+  const deadline = performance.now() + TELEMETRY_SEND_BUDGET_MS;
+  for (const [index, snapshot] of queue.snapshots.entries()) {
+    const left = deadline - performance.now();
+    if (left <= 0) { remaining.push(...queue.snapshots.slice(index)); break; }
     const payload = { ...snapshot.payload, calendarDay: snapshot.calendarDay };
     if (!isTelemetryPayload(payload)) continue;
+    // telemetry off in another process while this run is under way: start no further request and leave the queue as off left it.
+    if (!(await readTelemetryChoice(options.storeOverride)).enabled) return { sent, attempted };
+    // telemetry off and then on while this run is under way: a snapshot under the install id off replaced is neither sent nor kept.
+    if (payload.installId !== await readInstallId(options.storeOverride)) continue;
     attempted += 1;
     try {
       const response = await (options.fetchImpl ?? fetch)(target, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(Math.ceil(left)),
       });
-      if (response.ok) sent += 1; else remaining.push(snapshot);
+      // 400 and 413 refuse the snapshot for good; any other failure keeps it for a later day.
+      if (response.ok) sent += 1; else if (response.status !== 400 && response.status !== 413) remaining.push(snapshot);
     } catch { remaining.push(snapshot); }
   }
+  if (!(await readTelemetryChoice(options.storeOverride)).enabled) return { sent, attempted };
+  // off replaced the install id while this run was under way, so the queue file is no longer the one read above: leave it as off and on left it.
+  if (await readInstallId(options.storeOverride) !== installId) return { sent, attempted };
   if (remaining.length === 0) await clearTelemetryQueue(options.storeOverride);
   else await writeJsonAtomically(queueFile(options.storeOverride), { ...queue, snapshots: remaining });
   return { sent, attempted };
+}
+
+// The CLI's first-run notice marker in the product's own data folder.
+export async function firstRunNoticeShown(storeOverride?: string): Promise<boolean> {
+  try {
+    await access(ownFile(storeOverride, '.first-run-notice'));
+    return true;
+  } catch { return false; }
 }
 
 export async function maybeSendDailyTelemetry(options: {
@@ -378,6 +422,8 @@ export async function maybeSendDailyTelemetry(options: {
   enabled?: boolean;
   environment?: NodeJS.ProcessEnv;
   clock?: Clock;
+  // Whether the first-run notice had been shown before this run; read from the marker when not given.
+  noticeShownBefore?: boolean;
 }): Promise<{ queued: boolean; sent: number; attempted: number }> {
   if (!(options.enabled ?? TELEMETRY_SEND_ENABLED)) return { queued: false, sent: 0, attempted: 0 };
   const environment = options.environment ?? process.env;
@@ -386,6 +432,7 @@ export async function maybeSendDailyTelemetry(options: {
     return { queued: false, sent: 0, attempted: 0 };
   }
   if (!(await readTelemetryChoice(options.storeOverride)).enabled) return { queued: false, sent: 0, attempted: 0 };
+  if (!(options.noticeShownBefore ?? await firstRunNoticeShown(options.storeOverride))) return { queued: false, sent: 0, attempted: 0 };
   await ensureInstallId(options.storeOverride);
   const clock = options.clock ?? systemClock;
   const calendarDay = telemetryCalendarDay(clock, 'UTC');

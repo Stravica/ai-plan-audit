@@ -137,9 +137,13 @@ test('release feed applies its byte limit and injected-clock deadline', async ()
   assert.ok(wallMilliseconds < 1_000, `deadline path took ${wallMilliseconds.toFixed(1)} ms`);
 });
 
-test('feed switch is false, loopback-only and makes zero requests when off', async () => {
+test('the feed check is on by default (UC1), loopback-only, and makes zero requests when the caller turns it off', async () => {
   const module = await updateModule();
-  assert.equal(module.FEED_CHECK_ENABLED, false);
+  // UC1: with no enabled option given, a check reaches the feed (read by behaviour, never by the switch constant).
+  await withFeedServer((_request, response) => response.end('{}'), async (baseUrl, requests) => {
+    await module.checkForUpdate({ currentVersion: '0.1.0', environment: { AIPLANAUDIT_TEST_FEED_BASE_URL: baseUrl } });
+    assert.equal(requests(), 1, 'UC1: a check with the default switch made no feed request');
+  });
   assert.equal(module.RELEASE_FEED_URL, 'https://aiplanaudit.app/releases.json');
   assert.throws(() => module.releaseFeedUrl({ AIPLANAUDIT_TEST_FEED_BASE_URL: 'https://example.invalid' }),
     /feed.*override/i);
