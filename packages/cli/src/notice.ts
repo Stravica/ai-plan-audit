@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolveOwnFolders } from '../../engine/src/platform/index.js';
+import { environmentOptOut } from '../../engine/src/telemetry/index.js';
+import { updateCheckOptOut } from '../../engine/src/update/index.js';
 
 export function noticeLines(storePath: string): string[] {
   return [
@@ -13,6 +15,15 @@ export function noticeLines(storePath: string): string[] {
   ];
 }
 
+// What a switch that is set has turned off, since the notice says that both are on by default.
+function switchLines(environment: NodeJS.ProcessEnv = process.env): string[] {
+  const telemetryOff = environmentOptOut(environment) !== null;
+  const checksOff = updateCheckOptOut(environment) !== null;
+  if (telemetryOff && checksOff) return ['Your environment variable settings have turned telemetry off until you remove the relevant variable and run aiplanaudit telemetry on. Update checks are off only while the environment variable that disables them is set.'];
+  if (telemetryOff) return ['Your environment variable has turned telemetry off, and it stays off after you remove the variable. Run aiplanaudit telemetry on after removing the variable to turn it back on.'];
+  return checksOff ? ['Your environment variable turns update checks off only while it is set.'] : [];
+}
+
 export async function showFirstRunNotice(store?: string): Promise<void> {
   const storePath = resolveOwnFolders(store).data;
   const marker = path.join(storePath, '.first-run-notice');
@@ -23,5 +34,5 @@ export async function showFirstRunNotice(store?: string): Promise<void> {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
     throw error;
   }
-  for (const line of noticeLines(storePath)) process.stderr.write(`${line}\n`);
+  for (const line of [...noticeLines(storePath), ...switchLines()]) process.stderr.write(`${line}\n`);
 }

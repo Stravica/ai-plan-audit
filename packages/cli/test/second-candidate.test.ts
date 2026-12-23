@@ -44,14 +44,14 @@ const NETWORK_CELL = [
 const UPDATE_CHECK_NOTICE = "Update checks are on by default, but this first run makes no update request. On later runs, automatic checks request one release file after ordinary command output, at most once every 24 hours. To stop update checks, set `AIPLANAUDIT_UPDATE_CHECK=off` or `DO_NOT_TRACK=1`.";
 const LICENCE_HOLDER = "Copyright (c) 2026 Stravica Works Ltd";
 
-test('SC1: prices --json names the p-0003 snapshot and carries its own date', async () => {
+test('SC1: prices --json names the p-0004 snapshot and carries its own date', async () => {
   await withTempFolder(async (root) => {
     const result = run(['prices', '--json', '--no-scan'], root);
     assert.equal(result.status, 0, result.stderr);
     const document = JSON.parse(result.stdout) as { snapshotId: string; snapshotDate: string };
     assert.equal(document.snapshotDate, priceSnapshot.retrievedAt);
     assert.equal(new Date(`${document.snapshotDate}T00:00:00.000Z`).toISOString().slice(0, 10), document.snapshotDate);
-    assert.equal(document.snapshotId, 'p-0003');
+    assert.equal(document.snapshotId, 'p-0004');
   });
 });
 

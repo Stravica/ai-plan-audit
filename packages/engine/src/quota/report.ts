@@ -21,8 +21,33 @@ export interface QuotaDocument {
   schema: 'aiplanaudit.quota.v1';
   generatedAt: string;
   coverage: Coverage;
-  receiptId: string;
+  receiptId: string | null;
   rows: QuotaRow[];
+}
+
+export interface QuotaGates {
+  maxAgeSeconds?: number;
+  failOver?: number;
+  failOn?: 'warning' | 'critical';
+}
+
+export interface QuotaGateReason {
+  code: 'missing' | 'stale' | 'inFuture' | 'overPercent' | 'overSeverity' | 'noSeverity';
+  windowLabel?: string;
+  scope?: string;
+  usedPercent?: number;
+  severity?: string | null;
+}
+
+export interface QuotaFreshness { vendor: string; newestObservedAt: string | null; maxAgeSeconds: number; fresh: boolean }
+
+export interface QuotaVerdict {
+  freshness?: QuotaFreshness;
+  gate: { passed: boolean; reasons: QuotaGateReason[] };
+  // For each reason, in the same order, the time of the reading it is about.
+  observedAt: Array<string | null>;
+  // Whether the store holds any reading the filters let through.
+  held: boolean;
 }
 
 export const boundary = (value: string | undefined, end: boolean, now = Date.now()): number => {
@@ -33,7 +58,11 @@ export const boundary = (value: string | undefined, end: boolean, now = Date.now
 };
 
 const seriesKey = (row: QuotaObservation): string =>
-  [row.vendor, row.machineId, row.accountId ?? '', row.windowMinutes ?? '', row.scope].join('\n');
+  [row.vendor, row.machineId, row.accountId ?? '', row.windowMinutes ?? '', row.windowLabel, row.scope].join('\n');
+
+const passesFilters = (row: QuotaObservation, options: QuotaOptions): boolean => row.windowLabel !== 'spend'
+  && (!options.vendor || row.vendor === options.vendor) && (!options.account || row.accountId === options.account)
+  && (!options.machine || row.machineId === options.machine) && (!options.model || row.scope === options.model);
 
 export function buildQuota(store: Store, options: QuotaOptions, now = new Date()): QuotaDocument {
   const history = Boolean(options.since || options.until);
@@ -47,9 +76,7 @@ export function buildQuota(store: Store, options: QuotaOptions, now = new Date()
   const machineIds = new Set<string>();
   let held: string | null = null;
   for (const row of store.iterateQuotaObservations()) {
-    if (row.windowLabel === 'spend' || Date.parse(row.observedAt) < since || Date.parse(row.observedAt) > until
-      || (options.vendor && row.vendor !== options.vendor) || (options.account && row.accountId !== options.account)
-      || (options.machine && row.machineId !== options.machine) || (options.model && row.scope !== options.model)) continue;
+    if (!passesFilters(row, options) || Date.parse(row.observedAt) < since || Date.parse(row.observedAt) > until) continue;
     vendors.add(row.vendor);
     machineIds.add(row.machineId);
     held ??= row.observedAt.slice(0, 10);
@@ -92,4 +119,50 @@ export function buildQuota(store: Store, options: QuotaOptions, now = new Date()
       priceSnapshotId: priceSnapshot.snapshotId, priceSnapshotDate: priceSnapshot.retrievedAt, includesUnpriced: false },
     receiptId, rows,
   };
+}
+
+const FUTURE_ALLOWANCE_MS = 5 * 60_000;
+const UNKNOWN_WINDOW_MS = 7 * 86_400_000;
+const severityRank = new Map([['normal', 0], ['warning', 1], ['critical', 2]]);
+
+// Judges the newest reading of each limit, whatever --since and --until say. Whatever cannot be judged fails.
+export function judgeQuota(store: Store, options: QuotaOptions & { vendor: string }, gates: QuotaGates, now = new Date()): QuotaVerdict {
+  const time = now.getTime();
+  const latest = new Map<string, QuotaObservation>();
+  let newest: QuotaObservation | undefined;
+  for (const row of store.iterateQuotaObservations()) {
+    if (!passesFilters(row, options)) continue;
+    latest.set(seriesKey(row), row);
+    newest = row;
+  }
+  const inFuture = (row: QuotaObservation): boolean => Date.parse(row.observedAt) - time > FUTURE_ALLOWANCE_MS;
+  const reasons: QuotaGateReason[] = [];
+  const observedAt: Array<string | null> = [];
+  const fail = (reason: QuotaGateReason, row?: QuotaObservation): void => { reasons.push(reason); observedAt.push(row?.observedAt ?? null); };
+  const failLimit = (code: QuotaGateReason['code'], row: QuotaObservation): void => fail({ code, windowLabel: row.windowLabel, scope: row.scope,
+    usedPercent: row.usedPercent, severity: row.severity ?? null }, row);
+
+  let freshness: QuotaFreshness | undefined;
+  if (gates.maxAgeSeconds !== undefined) {
+    const old = newest !== undefined && time - Date.parse(newest.observedAt) > gates.maxAgeSeconds * 1_000;
+    freshness = { vendor: options.vendor, newestObservedAt: newest?.observedAt ?? null, maxAgeSeconds: gates.maxAgeSeconds,
+      fresh: newest !== undefined && !old && !inFuture(newest) };
+    if (!newest) fail({ code: 'missing' });
+    else if (old) fail({ code: 'stale' }, newest);
+    else if (inFuture(newest)) fail({ code: 'inFuture' }, newest);
+  }
+  if (gates.failOver !== undefined || gates.failOn !== undefined) {
+    const judged = [...latest.values()].filter((row) => row.resetsAt !== null ? !(Date.parse(row.resetsAt) < time)
+      : time - Date.parse(row.observedAt) <= (row.windowMinutes ? row.windowMinutes * 60_000 : UNKNOWN_WINDOW_MS));
+    if (judged.length === 0 && !reasons.some((reason) => reason.code === 'missing')) fail({ code: 'missing' });
+    for (const row of judged) {
+      if (inFuture(row)) { failLimit('inFuture', row); continue; }
+      if (gates.failOver !== undefined && row.usedPercent >= gates.failOver) failLimit('overPercent', row);
+      if (gates.failOn === undefined) continue;
+      if (typeof row.severity !== 'string') failLimit('noSeverity', row);
+      // A word not known here counts as over: it is compared as written and never guessed at.
+      else if ((severityRank.get(row.severity) ?? Number.POSITIVE_INFINITY) >= (severityRank.get(gates.failOn) ?? 0)) failLimit('overSeverity', row);
+    }
+  }
+  return { ...(freshness ? { freshness } : {}), gate: { passed: reasons.length === 0, reasons }, observedAt, held: latest.size > 0 };
 }

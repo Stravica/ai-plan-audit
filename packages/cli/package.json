@@ -1,14 +1,18 @@
 {
   "name": "aiplanaudit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Audit local AI coding usage with receipts",
   "license": "MIT",
+  "author": "Stravica Works Ltd",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Stravica/ai-plan-audit.git",
     "directory": "packages/cli"
   },
   "homepage": "https://aiplanaudit.app",
+  "bugs": {
+    "url": "https://github.com/Stravica/ai-plan-audit/issues"
+  },
   "keywords": [
     "aiplanaudit",
     "claude-code",
@@ -39,7 +43,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "better-sqlite3": "12.4.1",
+    "better-sqlite3": "13.2.0",
     "env-paths": "2.2.1",
     "is-wsl": "2.2.0",
     "sql.js": "1.13.0"

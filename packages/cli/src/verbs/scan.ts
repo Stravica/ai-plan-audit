@@ -40,5 +40,6 @@ export async function executeScan(storeOverride?: string, vendor?: string): Prom
 }
 
 export function scanLines(document: ScanDocument): string[] {
-  return document.vendors.map(scanLine);
+  return document.vendors.flatMap((summary) => [scanLine(summary), ...(summary.unknownEvents > 0
+    ? ['{vendor}: unknown events kept: {count}. Run aiplanaudit doctor to see their kinds and counts.'.replace('{vendor}', summary.vendor).replace('{count}', String(summary.unknownEvents))] : [])]);
 }

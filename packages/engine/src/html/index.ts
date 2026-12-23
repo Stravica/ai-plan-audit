@@ -1,10 +1,11 @@
 import { buildDriftFromRate, type DriftDocument } from '../drift/index.js';
 import { buildQuota, type QuotaDocument } from '../quota/report.js';
 import { buildRate, type RateDocument, type RateOptions, type WeeklyRate } from '../rate/index.js';
-import { coverageLine, CURSOR_CACHE_WRITE_MARKER, foldHtmlReportData, reportRowHasCursorCacheWrites,
+import { coverageLine, CURSOR_CACHE_WRITE_MARKER, foldHtmlReportData, reportRowHasCursorCacheWrites, unpricedLine, unpricedUsage,
   type ReportDocument, type ReportOptions, type ReportRow } from '../report.js';
 import { makeReceiptFromFacts, type ReportReceiptDocument } from '../receipts/index.js';
-import type { Store } from '../store/index.js';
+import { ALL_MODELS_SCOPE } from '../quota/index.js';
+import type { QuotaObservation, Store } from '../store/index.js';
 
 export const reportTokens = `:root, :root[data-theme="light"] {
   --sv-canvas: #F6F8FC;
@@ -234,6 +235,13 @@ const moneyValue = (microUnits: number | null | undefined): string => microUnits
   ? 'No data' : (microUnits / 1_000_000).toFixed(6);
 const moneySpan = (microUnits: number | null | undefined): string => microUnits === null || microUnits === undefined
   ? '<span class="muted">No data</span>' : `<span class="money mono">${moneyValue(microUnits)}</span>`;
+// A cost with a + leaves out usage without a price.
+interface Cost { microUnits: number | null; partial: boolean }
+const costOf = (row: ReportRow): Cost => row.apiEquivalent
+  ? { microUnits: row.apiEquivalent.microUnits, partial: false }
+  : { microUnits: row.pricedPart?.microUnits ?? null, partial: Boolean(row.pricedPart) };
+const costValue = ({ microUnits, partial }: Cost): string => `${moneyValue(microUnits)}${partial ? '+' : ''}`;
+const costSpan = (cost: Cost): string => cost.microUnits === null ? moneySpan(null) : `<span class="money mono">${costValue(cost)}</span>`;
 const cursorBilledSpan = (row: ReportRow): string => row.cursorBilled
   ? `<span class="money mono">${escapeHtml(row.cursorBilled.amount)}</span>` : '<span class="muted">No data</span>';
 const rateValue = (value: number): string => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -268,42 +276,45 @@ export function resolveFullSessionIds(choice?: boolean): boolean {
   return choice ?? !HTML_SHARE_SAFE_BY_DEFAULT;
 }
 
-const shareSafeHoldsLine = 'This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. The embedded report data contains no machine ids. Session ids, prompts, paths and project names are not included.';
-const fullIdsHoldsLine = 'This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. Session ids and parent session ids appear only in embedded report data, which also includes machine ids. Prompts, paths and project names are not included.';
+const shareSafeHoldsLine = 'This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. They also show scope and any severity other than normal. The embedded report data contains no machine ids. Session ids, prompts, paths and project names are not included.';
+const fullIdsHoldsLine = 'This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. They also show scope and any severity other than normal. Session ids and parent session ids appear only in embedded report data, which also includes machine ids. Prompts, paths and project names are not included.';
 const noRateYetLine = 'no rate for the selected week';
 
-function totalMoney(rows: ReportRow[]): number | null {
-  return rows.length > 0 && rows.every((row) => row.apiEquivalent !== null)
-    ? rows.reduce((sum, row) => sum + (row.apiEquivalent?.microUnits ?? 0), 0) : null;
+function totalCost(rows: ReportRow[]): Cost {
+  const costs = rows.map(costOf);
+  const partial = costs.some((cost) => cost.partial || cost.microUnits === null);
+  return costs.some((cost) => cost.microUnits !== null)
+    ? { microUnits: costs.reduce((sum, cost) => sum + (cost.microUnits ?? 0), 0), partial } : { microUnits: null, partial: false };
 }
 
 function periodTable(title: string, label: string, document: ReportDocument): string {
   const hasCursorBilled = document.rows.some((row) => row.cursorBilled);
   if (!hasCursorBilled) {
     const rows = document.rows.length === 0 ? '<tr><td colspan="4" class="muted">No data</td></tr>' : document.rows.map((row) =>
-      `<tr><th scope="row"><span class="row-key">${escapeHtml(row.key)}</span></th><td class="num mono">${integer(row.inputTokens)}</td><td class="num mono">${integer(row.outputTokens)}</td><td class="num">${moneySpan(row.apiEquivalent?.microUnits)}</td></tr>`).join('');
+      `<tr><th scope="row"><span class="row-key">${escapeHtml(row.key)}</span></th><td class="num mono">${integer(row.inputTokens)}</td><td class="num mono">${integer(row.outputTokens)}</td><td class="num">${costSpan(costOf(row))}</td></tr>`).join('');
     return `<div class="subsection"><h3>${title}</h3><div class="table-scroll" role="region" aria-label="${title}" tabindex="0"><table class="usage-table"><caption>${label}</caption><thead><tr><th scope="col">Period</th><th scope="col" class="num">Input</th><th scope="col" class="num">Output</th><th scope="col" class="num">API value (USD)</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   }
   const rows = document.rows.map((row) =>
-    `<tr><th scope="row"><span class="row-key">${escapeHtml(row.key)}</span></th><td class="num mono">${integer(row.inputTokens)}</td><td class="num mono">${integer(row.outputTokens)}</td><td class="num">${cursorBilledSpan(row)}</td><td class="num">${moneySpan(row.apiEquivalent?.microUnits)}</td></tr>`).join('');
+    `<tr><th scope="row"><span class="row-key">${escapeHtml(row.key)}</span></th><td class="num mono">${integer(row.inputTokens)}</td><td class="num mono">${integer(row.outputTokens)}</td><td class="num">${cursorBilledSpan(row)}</td><td class="num">${costSpan(costOf(row))}</td></tr>`).join('');
   return `<div class="subsection"><h3>${title}</h3><div class="table-scroll" role="region" aria-label="${title}" tabindex="0"><table class="usage-table"><caption>${label}</caption><thead><tr><th scope="col">Period</th><th scope="col" class="num">Input</th><th scope="col" class="num">Output</th><th scope="col" class="num">Cursor billed (file)</th><th scope="col" class="num">API value (USD)</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
 function dailyBars(document: ReportDocument): string {
-  const maximum = Math.max(0, ...document.rows.map((row) => row.apiEquivalent?.microUnits ?? 0));
+  const maximum = Math.max(0, ...document.rows.map((row) => costOf(row).microUnits ?? 0));
   const rows = document.rows.length === 0 ? '<li class="muted">No data</li>' : document.rows.map((row) => {
-    const amount = row.apiEquivalent?.microUnits;
-    const width = maximum > 0 && amount !== null && amount !== undefined ? amount / maximum * 100 : 0;
-    return `<li class="bar-row"><span class="date-track mono"><span class="row-key">${escapeHtml(row.key)}</span></span><span class="bar-space" aria-hidden="true"><span class="bar" style="width:${width.toFixed(8)}%"></span></span><span class="bar-value mono">${amount === null || amount === undefined ? 'No data' : moneyValue(amount)}</span></li>`;
+    const cost = costOf(row);
+    const amount = cost.microUnits;
+    const width = maximum > 0 && amount !== null ? amount / maximum * 100 : 0;
+    return `<li class="bar-row"><span class="date-track mono"><span class="row-key">${escapeHtml(row.key)}</span></span><span class="bar-space" aria-hidden="true"><span class="bar" style="width:${width.toFixed(8)}%"></span></span><span class="bar-value mono">${costValue(cost)}</span></li>`;
   }).join('');
   return `<figure id="daily-series" aria-labelledby="daily-title" aria-describedby="daily-caption"><h3 id="daily-title">By day</h3><ol class="daily-bars">${rows}</ol><figcaption id="daily-caption">API value by recorded day. Bar lengths share a zero baseline; dates without records are omitted.</figcaption></figure>`;
 }
 
 function modelSummary(document: ReportDocument): string {
   const rows = document.rows.length === 0 ? '<tr><td colspan="3" class="muted">No data</td></tr>' : document.rows.map((row) =>
-    `<tr><th scope="row" class="group-name">${escapeHtml(row.key)}</th><td class="num mono">${integer(row.inputTokens)}</td><td class="num">${moneySpan(row.apiEquivalent?.microUnits)}</td></tr>`).join('');
-  const pricedText = document.coverage.includesUnpriced ? 'Unpriced models are listed in the rows.' : 'All recorded models are priced.';
-  return `<section id="model-summary"><h3>By model</h3>${scrollRegion('By model', `<table class="model-table subsection"><caption>Input tokens and API value in USD</caption><thead><tr><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">API value</th></tr></thead><tbody>${rows}</tbody></table>`)}<p id="unpriced-state" class="key-note small"><span class="unpriced-sample">Unpriced -</span><span class="muted">${pricedText}</span></p></section>`;
+    `<tr><th scope="row" class="group-name">${escapeHtml(row.key)}</th><td class="num mono">${integer(row.inputTokens)}</td><td class="num">${costSpan(costOf(row))}</td></tr>`).join('');
+  const pricedText = document.coverage.includesUnpriced ? 'A + after a cost means usage without a price is excluded. A model with no price shows no cost in its row.' : 'All recorded models are priced.';
+  return `<section id="model-summary"><h3>By model</h3>${scrollRegion('By model', `<table class="model-table subsection"><caption>Input tokens and API value in USD</caption><thead><tr><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">API value</th></tr></thead><tbody>${rows}</tbody></table>`)}<p id="unpriced-state" class="key-note small"><span class="unpriced-sample">Unpriced -</span><span class="muted">${pricedText}</span></p>${unpricedUsage(document.rows).map((item) => `<p class="small muted">${escapeHtml(unpricedLine(item))}</p>`).join('')}</section>`;
 }
 
 function cacheSection(report: ReportDocument, models: ReportDocument): string {
@@ -319,9 +330,17 @@ function cacheSection(report: ReportDocument, models: ReportDocument): string {
 }
 
 function quotaSection(document: QuotaDocument): string {
+  const window = (row: { vendor: string; windowLabel: string | null }): string => JSON.stringify([row.vendor, row.windowLabel]);
+  const windows = new Map<string, number>();
+  for (const row of document.rows) if (row.kind === 'observation') windows.set(window(row), (windows.get(window(row)) ?? 0) + 1);
+  // The scope is named where a reader could take one limit for another; a report without such a row stays as it was.
+  const scope = (row: QuotaObservation): string => (windows.get(window(row)) ?? 0) > 1
+    || (row.source === 'claudeUsage' && row.scope !== ALL_MODELS_SCOPE) ? `<p class="small muted">${escapeHtml(row.scope)}</p>` : '';
+  const severity = (row: QuotaObservation): string => typeof row.severity === 'string' && row.severity !== 'normal'
+    ? `<p class="small status">${escapeHtml(row.severity)}</p>` : '';
   const rows = document.rows.map((row) => row.kind === 'gap'
     ? `<article class="quota-row"><div><h3>${escapeHtml(titleCase(row.vendor))}</h3><p class="small muted">No reported window</p></div><div><p class="quota-value muted">No data</p></div><p class="quota-times small muted">No observation has been recorded.</p></article>`
-    : `<article class="quota-row"><div><h3>${escapeHtml(titleCase(row.vendor))}</h3><p class="small muted">${escapeHtml(row.windowLabel)} window</p></div><div><p class="quota-value mono">${escapeHtml(row.usedPercent)}%</p><p class="small muted">Used at observation</p><p class="small ${row.resetSinceObserved ? 'status' : 'muted'}">${row.resetSinceObserved ? 'Reset since observation' : 'No reset since observation'}</p></div><dl class="quota-times"><dt>Observed at</dt><dd class="mono">${escapeHtml(row.observedAt)}</dd><dt>Resets at</dt><dd class="mono">${row.resetsAt ? escapeHtml(row.resetsAt) : 'No data'}</dd></dl></article>`).join('');
+    : `<article class="quota-row"><div><h3>${escapeHtml(titleCase(row.vendor))}</h3><p class="small muted">${escapeHtml(row.windowLabel)} window</p>${scope(row)}</div><div><p class="quota-value mono">${escapeHtml(row.usedPercent)}%</p><p class="small muted">Used at observation</p><p class="small ${row.resetSinceObserved ? 'status' : 'muted'}">${row.resetSinceObserved ? 'Reset since observation' : 'No reset since observation'}</p>${severity(row)}</div><dl class="quota-times"><dt>Observed at</dt><dd class="mono">${escapeHtml(row.observedAt)}</dd><dt>Resets at</dt><dd class="mono">${row.resetsAt ? escapeHtml(row.resetsAt) : 'No data'}</dd></dl></article>`).join('');
   return `<section id="quota" class="section" aria-labelledby="quota-heading"><div class="section-head"><h2 id="quota-heading">Quota windows</h2><p class="small status">History has gaps</p></div><p class="note">Latest observations as reported. A stored observation is never presented as a live value.</p>${rows}</section>`;
 }
 
@@ -432,10 +451,6 @@ function ratesSection(rate: RateDocument, drift: DriftDocument): string {
   return `<section id="rates" class="section" aria-labelledby="rates-heading"><div class="section-head"><h2 id="rates-heading">Exchange rate and drift</h2><p class="small muted">Tokens per quota percent</p></div><p class="note">Current week against the preceding four-week median. API value per quota percent is shown in USD.</p><div class="spread subsection">${panels.length ? panels.join('') : '<p class="muted">No rate data.</p>'}</div><aside class="drift caveat" aria-labelledby="drift-heading"><h3 id="drift-heading">Drift alerts</h3>${driftLines}</aside></section>`;
 }
 
-function reconcileSection(): string {
-  return `<section id="reconcile" class="section" aria-labelledby="reconcile-heading"><div class="section-head"><h2 id="reconcile-heading">Reconcile</h2><p class="small muted">No data</p></div><p class="note">No recorded comparison is available for this report scope.</p>${scrollRegion('Difference by category', `<table class="subsection"><caption>Difference by category</caption><thead><tr><th scope="col">Category</th><th scope="col">Difference</th></tr></thead><tbody><tr><th scope="row">Subagents</th><td class="muted">No data</td></tr><tr><th scope="row">Rewritten transcripts</th><td class="muted">No data</td></tr><tr><th scope="row">Price table</th><td class="muted">No data</td></tr><tr><th scope="row">Forks and resumes</th><td class="muted">No data</td></tr><tr><th scope="row">Unknown</th><td class="muted">No data</td></tr></tbody></table>`)}</section>`;
-}
-
 export interface HtmlReportResult {
   html: string;
   document: ReportDocument;
@@ -456,7 +471,7 @@ interface PreparedHtmlReport {
   rate: RateDocument;
   drift: DriftDocument;
   period: string;
-  total: number | null;
+  total: Cost;
   coverage: string;
   recordCount: number;
   inputTokens: number;
@@ -467,7 +482,7 @@ interface PreparedHtmlReport {
 
 function prepareHtmlReport(store: Store, options: RateOptions, now: Date, fullSessionIds: boolean): PreparedHtmlReport {
   const dayOptions: ReportOptions = { by: 'day', tree: false, ...options };
-  const folded = foldHtmlReportData(store, options);
+  const folded = foldHtmlReportData(store, options, fullSessionIds);
   const document = folded.day;
   document.generatedAt = now.toISOString();
   const receipt = makeReceiptFromFacts(document, dayOptions, folded.receiptFacts);
@@ -483,7 +498,7 @@ function prepareHtmlReport(store: Store, options: RateOptions, now: Date, fullSe
   const first = folded.first;
   const last = folded.last;
   const period = first && last ? `<span class="mono">${first}</span> to <span class="mono">${last}</span> <span class="muted">UTC</span>` : '<span class="muted">No recorded activity</span>';
-  const total = totalMoney(document.rows);
+  const total = totalCost(document.rows);
   const coverage = coverageLine(document.coverage, document.rows.some(reportRowHasCursorCacheWrites));
   // The default form holds no machine id anywhere: not at the top of the coverage, nor in its Cursor coverage.
   const embeddedDocument = fullSessionIds ? document : {
@@ -496,7 +511,7 @@ function prepareHtmlReport(store: Store, options: RateOptions, now: Date, fullSe
   const recordCount = folded.recordCount;
   const inputTokens = folded.inputTokens;
   const sessions = folded.sessions;
-  const emptyCaveats = [recordCount === 0 ? 'Recorded activity has no data.' : '', quota.rows.some((row) => row.kind === 'gap') ? 'Quota history has gaps.' : '', 'Reconciliation has no data.'].filter(Boolean).join(' ');
+  const emptyCaveats = [recordCount === 0 ? 'Recorded activity has no data.' : '', quota.rows.some((row) => row.kind === 'gap') ? 'Quota history has gaps.' : ''].filter(Boolean).join(' ');
   const holdsLine = fullSessionIds ? fullIdsHoldsLine : shareSafeHoldsLine;
   return { document, embeddedDocument, receipt, models, weeks, months, tree, quota, rate, drift,
     period, total, coverage, recordCount, inputTokens, sessions, emptyCaveats, holdsLine };
@@ -511,12 +526,12 @@ function htmlBeforeData(report: PreparedHtmlReport): string {
 <style id="report-layout">${reportLayout}</style></head><body>
 <div class="shell"><header class="masthead"><div class="brand" role="img" aria-label="Stravica"><div class="brand-light" aria-hidden="true">${logoLight}</div><div class="brand-dark" aria-hidden="true">${logoDark}</div></div><p class="small muted">Local usage report</p></header>
 <main class="document"><section id="overview" class="overview" aria-labelledby="report-title"><div class="title-row"><div><p class="eyebrow small muted">AI Plan Audit</p><h1 id="report-title">Usage and API value</h1><p class="period small">${period}</p></div><p class="fixture small muted">Local store<br>Snapshot ${escapeHtml(document.coverage.priceSnapshotId)}</p></div>
-<dl class="metrics" aria-label="Separate measures"><div class="metric"><dt>API value</dt><dd><span class="currency mono">USD</span><span class="value">${moneySpan(total)}</span></dd><dd class="note">API-equivalent cost</dd></div><div class="metric"><dt>Quota percent</dt><dd class="state"><a href="#quota">See windows</a></dd><dd class="note">Reported separately</dd></div></dl>
+<dl class="metrics" aria-label="Separate measures"><div class="metric"><dt>API value</dt><dd><span class="currency mono">USD</span><span class="value">${costSpan(total)}</span></dd><dd class="note">API-equivalent cost</dd></div><div class="metric"><dt>Quota percent</dt><dd class="state"><a href="#quota">See windows</a></dd><dd class="note">Reported separately</dd></div></dl>
 <div class="evidence small"><p id="coverage-top" class="coverage">${escapeHtml(coverage)}</p><p id="receipt-top" class="receipt mono">receipt ${escapeHtml(receipt.id)}</p></div><p id="file-contents" class="small muted">${escapeHtml(holdsLine)}</p><p class="caveat small">${emptyCaveats}</p><p class="small muted subsection"><span class="mono count">${integer(inputTokens)}</span> input tokens · <span class="mono count">${integer(recordCount)}</span> records · <span class="mono count">${integer(sessions)}</span> sessions</p></section>
-<nav class="contents small" aria-label="Report sections"><a href="#activity">Activity</a><a href="#totals">Totals</a><a href="#cache">Cache and gaps</a><a href="#quota">Quota</a><a href="#rates">Rate and drift</a><a href="#reconcile">Reconcile</a></nav>
+<nav class="contents small" aria-label="Report sections"><a href="#activity">Activity</a><a href="#totals">Totals</a><a href="#cache">Cache and gaps</a><a href="#quota">Quota</a><a href="#rates">Rate and drift</a></nav>
 <section id="activity" class="section" aria-labelledby="activity-heading"><div class="section-head"><h2 id="activity-heading">Recorded activity</h2><p class="small muted">API value in USD</p></div><div class="spread">${dailyBars(document)}${modelSummary(models)}</div></section>
 <section id="totals" class="section" aria-labelledby="totals-heading"><div class="section-head"><h2 id="totals-heading">Totals by period</h2><p class="small muted">USD · UTC</p></div><p class="note">These tables use the same filtered records as the rest of the report. Quota percent is not reported for these rows.</p>${periodTable('By day', 'Recorded periods only.', document)}${periodTable('By week', 'Weeks begin on the date shown.', weeks)}${periodTable('By month', 'Recorded periods only.', months)}</section>
-${cacheSection(document, models)}${quotaSection(quota)}${ratesSection(rate, drift)}${reconcileSection()}
+${cacheSection(document, models)}${quotaSection(quota)}${ratesSection(rate, drift)}
 <footer class="footer small"><h2>Coverage and receipt</h2><p class="note subsection">Local report data. Dated price snapshot. Missing values remain No data.</p><p class="coverage subsection" id="coverage-bottom">${escapeHtml(coverage)}</p><p class="receipt mono" id="receipt-bottom">receipt ${escapeHtml(receipt.id)}</p></footer></main></div>
 <script type="application/json" id="report-data">`;
 }

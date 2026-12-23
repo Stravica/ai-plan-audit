@@ -24,7 +24,7 @@ Prompt and reply text are read in memory and not kept.
 AI Plan Audit never saves credentials to its store or sends them.
 AI Plan Audit never reads keychains, browser cookies, other apps' data or Codex's sign-in, history and config files.
 
-Network requests come from sending telemetry, from update checks and from `prices --check`, when you run it.
+Network requests come from sending telemetry, from update checks and from `prices --check`, when you run it. `quota --fetch` starts Claude Code, which makes its own request to Anthropic.
 Telemetry has at most one send run per UTC day, posting one aggregate snapshot for each UTC day: today's and any kept ones, oldest first. After ordinary command output, AI Plan Audit checks for updates at most once every 24 hours with one plain request for the release file. To stop update checks, set `AIPLANAUDIT_UPDATE_CHECK=off` or `DO_NOT_TRACK=1`.
 
 ## Check and remove

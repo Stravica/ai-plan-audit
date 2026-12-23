@@ -34,6 +34,7 @@ during a flood carries `--var ACCEPTING:false`, and only the reopen step below c
 
    Or set `ACCEPTING` to `false` on the Worker in the Cloudflare dashboard. From here every post gets 503, and the
    clients keep their snapshots for a later day.
+   For about a second after deployment, the old version can still accept a post.
 
 2. Find the received days of the fill, and count the rows on each:
 

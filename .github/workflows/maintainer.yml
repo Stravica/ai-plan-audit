@@ -7,7 +7,7 @@ on:
         description: Synthetic fixture name to break inside this run
         required: false
         default: ''
-  # schedule disabled while the repository is private to avoid paid Actions minutes.
+  # schedule disabled; this workflow runs only when started by hand.
   # schedule:
   #   - cron: '17 5 * * *'
 

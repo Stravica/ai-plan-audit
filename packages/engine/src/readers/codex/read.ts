@@ -11,7 +11,8 @@ import { FileReadError, forEachLine, READ_CHUNK_BYTES } from '../lines.js';
 import { codexLocationTable } from './detect.js';
 import { repairCodexRows } from './repair.js';
 import { applyCodexStateLine, asObject, CODEX_READER_VERSION, codexKind, codexRecord, codexStateLine, codexVersion, knownCodexKind, mapTier,
-  newCodexFileState, projectCodexEnvelope, takeRunningTotal, usageFigures, type CodexFileState, type JsonObject, type RunningTotalLine } from './schema.js';
+  newCodexFileState, projectCodexEnvelope, sameResponse, takeRunningTotal, type CodexFileState, type CodexTier, type CodexTiers, type JsonObject, type RunningTotalLine } from './schema.js';
+import { filesWithLostRows, mendCacheWrites } from './stored.js';
 
 export interface CodexScanSummary {
   vendor: 'codex'; filesSeen: number; filesSkipped: number; recordsAdded: number; recordsUpdated: number; unknownEvents: number;
@@ -51,7 +52,7 @@ const sameSnapshot = (left: FileSnapshot[], right: FileSnapshot[]): boolean =>
   left.every((item, index) => item.exists === right[index]?.exists
     && item.size === right[index]?.size && item.mtimeMs === right[index]?.mtimeMs);
 
-async function readDatabaseTiers(root: string, dataFolder: string): Promise<{ tiers: Array<[string, StoreRecord['tier']]>; failedCopy: boolean }> {
+async function readDatabaseTiers(root: string, dataFolder: string): Promise<{ tiers: Array<[string, CodexTier]>; failedCopy: boolean }> {
   const source = path.join(root, 'logs_2.sqlite');
   const sourceFiles = [source, `${source}-wal`, `${source}-shm`];
   if (!(await snapshot(source)).exists) return { tiers: [], failedCopy: false };
@@ -98,13 +99,13 @@ async function readDatabaseTiers(root: string, dataFolder: string): Promise<{ ti
   }
 }
 
-interface CarriedState { state: CodexFileState; versions: Set<string>; waiting: QuotaObservation[] }
+interface CarriedState { state: CodexFileState; version: string | undefined; waiting: QuotaObservation[] }
 
 // A grown file's lines before the saved position give the state the new lines need. Only that state is kept: nothing is
 // counted or stored for a line an earlier scan read.
 async function carriedState(handle: FileHandle, end: number, buffer: Buffer, machineId: string,
-  databaseTiers: ReadonlyMap<string, StoreRecord['tier']>): Promise<CarriedState> {
-  const state = newCodexFileState(); const versions = new Set<string>();
+  databaseTiers: CodexTiers): Promise<CarriedState> {
+  const state = newCodexFileState(); let version: string | undefined;
   let waiting: QuotaObservation[] = [];
   await forEachLine(handle, 0, buffer, (line, offset) => {
     if (offset >= end) return;
@@ -112,28 +113,59 @@ async function carriedState(handle: FileHandle, end: number, buffer: Buffer, mac
     try { event = JSON.parse(line.toString('utf8')); } catch { return; }
     const kind = codexKind(event);
     applyCodexStateLine(state, codexStateLine(event, kind), databaseTiers);
-    if (kind === 'session_meta') { versions.add(codexVersion(event)); if (state.accountId) waiting = []; }
+    if (kind === 'session_meta') { version = codexVersion(event); if (state.accountId) waiting = []; }
     if (kind === 'token_usage_record') state.hasPerResponse = true;
     if (kind === 'event_msg/token_count') {
       const info = asObject(asObject(asObject(event)?.payload)?.info); const total = asObject(info?.total_token_usage);
-      if (total) takeRunningTotal(state, total, asObject(info?.last_token_usage), offset);
+      if (total && !state.hasPerResponse) takeRunningTotal(state, total, asObject(info?.last_token_usage), offset);
       if (!state.accountId) waiting.push(...codexQuotaObservations(event, { machineId, accountId: null, model: state.model }));
     }
   });
-  return { state, versions, waiting };
+  return { state, version, waiting };
 }
 
+export const totalRecordId = (line: RunningTotalLine): string => `codex:delta:${line.sessionId}:${line.key}`;
+
 // One response can be logged on two lines, a running total and then a per-response record. Where a scan ended between them,
-// the running total is a stored row; the record counts the same response, so that row goes.
-function removeCountedTotal(store: Store, sourceFile: string, line: RunningTotalLine, usage: JsonObject): void {
-  if (!line.last || usageFigures(line.last) !== usageFigures(usage)) return;
-  const id = `codex:delta:${line.sessionId}:${hashValue(JSON.stringify(line.total))}`;
-  const row = store.database.get<{ sourceOffset: number }>('SELECT sourceOffset FROM records WHERE id = ? AND machineId = ? AND sourceFile = ?',
-    [id, store.machineId, sourceFile]);
-  if (!row) return;
+// the running total is a stored row; the record counts the same response, so that row goes. A file can have moved since,
+// so the row can stand under the file's old name. Returns the id of the row gone.
+export function removeCountedTotal(store: Store, sourceFile: string, line: RunningTotalLine, usage: JsonObject): string | undefined {
+  if (!sameResponse(line, usage)) return undefined;
+  const id = totalRecordId(line);
+  const row = store.database.get<{ sourceFile: string; sourceOffset: number }>('SELECT sourceFile, sourceOffset FROM records WHERE id = ? AND machineId = ?',
+    [id, store.machineId]);
+  if (!row) return undefined;
   store.removeRecord(id);
-  store.markNotRecord({ vendor: 'codex', sourceFile, sourceOffset: row.sourceOffset });
+  store.markNotRecord({ vendor: 'codex', sourceFile: row.sourceFile, sourceOffset: row.sourceOffset });
+  store.markNotRecord({ vendor: 'codex', sourceFile, sourceOffset: line.offset });
+  return id;
 }
+
+// An earlier build let a later line with the same running total take the row of the first one, with its time and its
+// figures. The first line, read from the file again, takes its row back. A row that is right is never removed here.
+function removeLaterTotal(store: Store, record: StoreRecord): boolean {
+  const row = store.database.get<StoreRecord>('SELECT * FROM records WHERE id = ? AND machineId = ?', [record.id, store.machineId]);
+  if (!row) return false;
+  const sameFile = row.sourceFile === record.sourceFile;
+  const later = row.at > record.at || (row.at === record.at && sameFile && row.sourceOffset > record.sourceOffset);
+  const same = row.inputTokens === record.inputTokens && row.cacheReadTokens === record.cacheReadTokens && row.outputTokens === record.outputTokens;
+  if (!later || (same && !sameFile)) return false;
+  store.removeRecord(record.id);
+  return true;
+}
+
+// The one repair of this reader's stored rows, and the files it has still to read again: the mark is there once a scan
+// looked. A file that is gone or cannot be read stays on the list, which costs a scan nothing.
+const MEND_KEY = 'codexFilesToReadAgain';
+
+function filesToReadAgain(store: Store): Set<string> | undefined {
+  const mark = store.database.get<{ value: string }>('SELECT value FROM meta WHERE key = ?', [MEND_KEY])?.value;
+  return mark === undefined ? undefined : new Set(JSON.parse(mark) as string[]);
+}
+
+const putFilesToReadAgain = (store: Store, files: ReadonlySet<string>): void => {
+  store.database.run('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)', [MEND_KEY, JSON.stringify([...files])]);
+};
 
 export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.env, existingRecordIds?: ReadonlySet<string>): Promise<CodexScanSummary> {
   const summary: CodexScanSummary = { vendor: 'codex', filesSeen: 0, filesSkipped: 0, recordsAdded: 0, recordsUpdated: 0, unknownEvents: 0,
@@ -142,7 +174,7 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
   const versions = new Set<string>();
   const preexisting = existingRecordIds ?? new Set(store.records().map((record) => record.id));
   const updatedIds = new Set<string>();
-  const databaseTiers = new Map<string, StoreRecord['tier']>();
+  const databaseTiers = new Map<string, CodexTier>();
   const indexedSessionIds = new Set<string>();
   const files: string[] = [];
   for (const root of roots) {
@@ -180,10 +212,16 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
   }
   // Before the files are read, so the right row of a moved file is a repaired one and not a new one. Again after them, for a
   // wrong row that only a line of this scan can place.
-  const repair = (): void => {
-    for (const id of repairCodexRows(store, databaseTiers)) { summary.recordsUpdated += 1; updatedIds.add(id); }
-  };
+  const countUpdated = (id: string): void => { if (!updatedIds.has(id)) { summary.recordsUpdated += 1; updatedIds.add(id); } };
+  const repair = (): void => { repairCodexRows(store, databaseTiers).forEach(countUpdated); };
   repair();
+  let readAgain = filesToReadAgain(store);
+  if (!readAgain) {
+    mendCacheWrites(store).forEach(countUpdated);
+    readAgain = new Set(filesWithLostRows(store));
+    putFilesToReadAgain(store, readAgain);
+  }
+  const listed = readAgain.size;
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
   for (const file of [...new Set(files)].sort()) {
     summary.filesSeen += 1;
@@ -197,6 +235,9 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
     let cursor: ReturnType<Store['getCursor']> = undefined;
     let reset = false;
     let start = 0;
+    // A file on the list is read once more from its start. Its lines before this position are stored already: of those,
+    // only a row that was lost is written.
+    let storedUntil = 0;
     const events: Array<{ event: unknown; offset: number }> = [];
     let relative = 0;
     // Only LF-terminated lines are read; each is decoded on its own (one string of a whole file was an external
@@ -207,6 +248,7 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
       if (cleaned) {
         try { events.push({ event: JSON.parse(cleaned), offset: start + relative }); }
         catch {
+          if (start + relative < storedUntil) { relative += rawLength; return; }
           summary.unparsedLines += 1;
           store.insertRawEvent({ vendor: 'codex', sourceFile, sourceOffset: start + relative, sniffedVersion: 'unknown',
             readerVersion: CODEX_READER_VERSION, eventKind: 'unknown', becameRecord: false, envelope: JSON.stringify(projectCodexEnvelope(undefined, true)) });
@@ -220,10 +262,15 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
     try {
       cursor = store.getCursor(sourceFile);
       const olderReader = Boolean(cursor && compareReaderVersions(CODEX_READER_VERSION, cursor.readerVersion) > 0);
-      if (archive && cursor && !olderReader && cursor.size === details.size && cursor.mtime === details.mtimeMs) continue;
+      const unchangedArchive = Boolean(archive && cursor && !olderReader && cursor.size === details.size && cursor.mtime === details.mtimeMs);
+      if (unchangedArchive && !readAgain.has(sourceFile)) continue;
       let bytes: Buffer | undefined;
       try { bytes = compressed ? decompressZstd(compressed) : undefined; } catch { summary.filesSkipped += 1; continue; }
       reset = archive || Boolean(cursor && (details.size < cursor.size || details.mtimeMs < cursor.mtime || olderReader));
+      if (cursor && readAgain.has(sourceFile)) {
+        storedUntil = unchangedArchive ? Number.MAX_SAFE_INTEGER : reset ? 0 : cursor.byteOffset;
+        reset = true;
+      }
       start = reset ? 0 : cursor?.byteOffset ?? 0;
       if (bytes) {
         const chunk = bytes.subarray(start);
@@ -251,12 +298,16 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
     }
     if (readFailed) { summary.filesSkipped += 1; continue; }
     if (reset && cursor) summary.filesReRead += 1;
+    readAgain.delete(sourceFile);
     const state = carried?.state ?? newCodexFileState();
     const waiting = carried?.waiting ?? [];
-    let firstPerResponse = !state.hasPerResponse;
-    state.hasPerResponse ||= events.some(({ event }) => codexKind(event) === 'token_usage_record');
+    // The version of the file itself: the one its lines before this part name, or the first one named in it.
+    let fileVersion = carried?.version ?? events.map(({ event }) => codexKind(event) === 'session_meta' ? codexVersion(event) : undefined)
+      .find((version) => version !== undefined) ?? 'unknown';
+    let lastTotalAdded: string | undefined;
     const pendingObservations: QuotaObservation[] = [];
     for (const { event, offset } of events) {
+      const stored = offset < storedUntil;
       const value = asObject(event) ?? {}; const payload = asObject(value.payload) ?? {}; const kind = codexKind(event);
       applyCodexStateLine(state, codexStateLine(event, kind), databaseTiers);
       if (kind === 'session_meta') {
@@ -267,35 +318,49 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
               resetsAt: pending.resetsAt, observedAt: pending.observedAt, scope: pending.scope, source: pending.source }));
           }
         }
-        const version = codexVersion(event); versions.add(version); carried?.versions.add(version);
+        fileVersion = codexVersion(event); versions.add(fileVersion);
       }
       const context = { machineId: store.machineId, sourceFile, sourceOffset: offset, sessionId: state.sessionId,
-        parentSessionId: state.parentSessionId, projectKey: state.projectKey, accountId: state.accountId, model: state.model, tier: state.tier };
+        parentSessionId: state.parentSessionId, projectKey: state.projectKey, accountId: state.accountId, model: state.model, tier: state.tier, tierName: state.tierName };
       let record;
+      let added = false;
       if (kind === 'token_usage_record') {
         const usage = asObject(payload.usage) ?? {};
         record = codexRecord(usage, event, context);
-        if (record && firstPerResponse && state.turnTotal) removeCountedTotal(store, sourceFile, state.turnTotal, usage);
-        firstPerResponse = false;
+        const gone = record && !state.hasPerResponse && state.turnTotal ? removeCountedTotal(store, sourceFile, state.turnTotal, usage) : undefined;
+        // Only a row that this scan added, from this file or from another copy of it, comes off the count of added rows.
+        if (gone !== undefined && !updatedIds.has(gone) && (gone === lastTotalAdded || !preexisting.has(gone))) summary.recordsAdded -= 1;
+        state.hasPerResponse = true;
       }
       if (kind === 'event_msg/token_count') {
         const info = asObject(payload.info); const total = asObject(info?.total_token_usage);
-        const usage = total && takeRunningTotal(state, total, asObject(info?.last_token_usage), offset);
-        if (usage && !state.hasPerResponse) record = codexRecord(usage, event, context, hashValue(JSON.stringify(total)));
+        // Running totals count up to the file's first per-response record; from there on each response has its own.
+        const taken = total && !state.hasPerResponse ? takeRunningTotal(state, total, asObject(info?.last_token_usage), offset) : undefined;
+        if (taken) record = codexRecord(taken.usage, event, context, taken.key);
+        if (record && removeLaterTotal(store, record)) countUpdated(record.id);
+        if (stored && total && !record) store.markNotRecord({ vendor: 'codex', sourceFile, sourceOffset: offset });
       }
       if (record) {
         const result = store.upsertRecord(record);
-        if (result === 'added') summary.recordsAdded += 1;
+        added = result === 'added';
+        if (added && !updatedIds.has(record.id)) {
+          summary.recordsAdded += 1;
+          if (kind === 'event_msg/token_count') lastTotalAdded = record.id;
+        }
         if (result === 'updated' && preexisting.has(record.id) && !updatedIds.has(record.id)) {
           summary.recordsUpdated += 1;
           updatedIds.add(record.id);
         }
       }
+      if (stored) {
+        if (added) store.database.run("UPDATE rawEvents SET becameRecord = 1 WHERE vendor = 'codex' AND sourceFile = ? AND sourceOffset = ?", [sourceFile, offset]);
+        continue;
+      }
       for (const observation of codexQuotaObservations(event, { machineId: store.machineId, accountId: state.accountId, model: state.model })) {
         if (state.accountId) store.insertQuotaObservation(observation); else pendingObservations.push(observation);
       }
       if (!knownCodexKind(kind)) { summary.unknownEvents += 1; summary.unknownByKind[kind] = (summary.unknownByKind[kind] ?? 0) + 1; }
-      store.insertRawEvent({ vendor: 'codex', sourceFile, sourceOffset: offset, sniffedVersion: [...(carried?.versions.size ? carried.versions : versions)].at(-1) ?? 'unknown',
+      store.insertRawEvent({ vendor: 'codex', sourceFile, sourceOffset: offset, sniffedVersion: fileVersion,
         readerVersion: CODEX_READER_VERSION, eventKind: kind, becameRecord: Boolean(record), envelope: JSON.stringify(projectCodexEnvelope(event)) });
     }
     for (const observation of pendingObservations) store.insertQuotaObservation(observation);
@@ -303,6 +368,7 @@ export async function scanCodex(store: Store, env: NodeJS.ProcessEnv = process.e
     store.putCursor({ sourceFile, size: details.size, mtime: details.mtimeMs, byteOffset, readerVersion: CODEX_READER_VERSION });
     if (!cursor || byteOffset !== cursor.byteOffset) summary.cursorsAdvanced += 1;
   }
+  if (readAgain.size !== listed) putFilesToReadAgain(store, readAgain);
   repair();
   summary.versions = [...versions].sort();
   store.database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('codexBusyLogs', ?)", [String(summary.busyLogs)]);

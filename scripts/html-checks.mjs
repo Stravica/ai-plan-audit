@@ -13,7 +13,7 @@ const hasUnpricedEmptyState = (markup) => {
   const overview = element(markup, 'overview');
   const models = element(markup, 'model-summary');
   return /<dt>API value<\/dt><dd><span class="currency mono">USD<\/span><span class="value"><span class="muted">No data<\/span>/.test(overview)
-    && /id="unpriced-state"[\s\S]*?<span class="unpriced-sample">Unpriced -<\/span>[\s\S]*?Unpriced models are listed in the rows\./.test(models);
+    && /id="unpriced-state"[\s\S]*?<span class="unpriced-sample">Unpriced -<\/span>[\s\S]*?A \+ after a cost means usage without a price is excluded\. A model with no price shows no cost in its row\./.test(models);
 };
 
 // Every <table> opens directly inside a named, focusable .table-scroll region, so only the region scrolls sideways.
@@ -24,7 +24,7 @@ const everyTableInRegion = (markup) => [...markup.matchAll(/<table\b[^>]*>/g)].e
     && /\srole="region"/.test(opening) && /\saria-label="[^"]+"/.test(opening) && /\stabindex="0"/.test(opening);
 });
 
-// Check 19's Reset-label read (ruling 6; html.test.ts carries the same rule and numbers). Text boxes are estimated
+// Check 19's Reset-label read (html.test.ts carries the same rule and numbers). Text boxes are estimated
 // at characters x 0.6 x the font size (15 for class tick-label, 20 for every other chart text) with a top at y minus
 // that size; the Reset label's box runs down to y plus 5 for the descent. It lies wholly on one side of its dashed
 // line with its nearer edge at most 12 units from it, inside the plot (x 40 to 400, y 0 to 190), at least 1.5 (half
@@ -88,7 +88,7 @@ const check = (number, test, reason) => ({ number, kind: kinds.get(number) ?? 's
 
 export const htmlChecks = [
   check(1, (markup) => {
-    const positions = ['overview', 'activity', 'totals', 'cache', 'quota', 'rates', 'reconcile']
+    const positions = ['overview', 'activity', 'totals', 'cache', 'quota', 'rates']
       .map((id) => markup.indexOf(`id="${id}"`));
     return positions.every((position) => position >= 0)
       && positions.every((position, index) => index === 0 || position > positions[index - 1])
@@ -115,7 +115,7 @@ export const htmlChecks = [
     const input = rows.reduce((sum, row) => sum + Number((row[2] ?? '0').replaceAll(',', '')), 0);
     const expectedInput = data.rows.reduce((sum, row) => sum + row.inputTokens, 0);
     return /id="unpriced-state"[\s\S]*?Unpriced -/.test(markup)
-      && /recorded models are priced|unpriced models are listed/i.test(model)
+      && /recorded models are priced|A \+ after a cost means usage without a price is excluded/.test(model)
       && (data.rows.length === 0 || rows.length > 0) && input === expectedInput;
   }, 'Model rows are checked against this file own embedded total, not fixture model names.'),
   check(5, (markup) => stripTags(element(markup, 'coverage-top')) === stripTags(element(markup, 'coverage-bottom'))
@@ -163,7 +163,7 @@ export const htmlChecks = [
   'Page split evidence is fixture-render specific.'),
   check(15, (markup) => {
     const money = [...markup.matchAll(/class="money mono">([^<]+)/g)].map((match) => match[1]);
-    return money.every((value) => /^\d+\.\d{6}$/.test(value ?? ''))
+    return money.every((value) => /^\d+\.\d{6}(?: ?\+)?$/.test(value ?? ''))
       && (money.length > 0 || hasUnpricedEmptyState(markup))
       && /API value in USD|API value \(USD\)|USD \/ %/.test(markup) && /td\.num[^}]*text-align: right/.test(markup);
   }, 'Money format is validated from every visible amount in the file.'),
@@ -171,13 +171,14 @@ export const htmlChecks = [
     const report = reportData(markup);
     const daily = element(markup, 'daily-series');
     const bars = [...daily.matchAll(/class="bar-row"[\s\S]*?class="row-key">([^<]+)[\s\S]*?width:([\d.]+)%[\s\S]*?class="bar-value mono">([^<]+)/g)];
-    const maximum = Math.max(0, ...report.rows.map((row) => row.apiEquivalent?.microUnits ?? 0));
+    const shown = (row) => row?.apiEquivalent?.microUnits ?? row?.pricedPart?.microUnits;
+    const maximum = Math.max(0, ...report.rows.map((row) => shown(row) ?? 0));
     return bars.length === report.rows.length && bars.every((bar, index) => {
       const row = report.rows[index];
-      const amount = row?.apiEquivalent?.microUnits;
+      const amount = shown(row);
       const expectedWidth = maximum > 0 && amount != null ? amount / maximum * 100 : 0;
       return bar[1] === row?.key && Number(bar[2]).toFixed(8) === expectedWidth.toFixed(8)
-        && bar[3] === (amount == null ? 'No data' : (amount / 1_000_000).toFixed(6));
+        && bar[3]?.replace(/ ?\+$/, '') === (amount == null ? 'No data' : (amount / 1_000_000).toFixed(6));
     });
   }, 'Bars are derived from this file own embedded daily rows, not fixture dates or amounts.'),
   check(17, (markup) => /\.bar-row[^}]*grid-template-columns: max-content minmax\(0,1fr\) max-content/.test(markup)
@@ -251,12 +252,8 @@ export const htmlChecks = [
         .some((words) => visible(markup).includes(words))
       && !outsideReconcile.includes('Subagents');
   }, 'No report carries a Subagent tree section, link, rule or words.'),
-  check(26, (markup) => {
-    const reconcile = element(markup, 'reconcile');
-    return ['Subagents', 'Rewritten transcripts', 'Price table', 'Forks and resumes', 'Unknown']
-      .every((label) => reconcile.includes(label)) && count(reconcile, />No data</g) === 6
-      && !/>0(?:\.0+)?</.test(reconcile);
-  }, 'Reconcile empty states apply to every current HTML report.'),
+  check(26, (markup) => !/id="reconcile"|href="#reconcile"|reconcil/i.test(markup),
+    'No report carries a Reconcile section, link or sentence.'),
   check(27, (markup) => {
     const visible = stripTags(markup.replace(/<script[\s\S]*?<\/script>/, ''));
     return !/[\u2013\u2014]|&(?:ndash|mdash);/.test(visible) && /lang="en-GB"/.test(markup);
@@ -267,7 +264,8 @@ export const htmlChecks = [
     return report.rows.every((row) => daily.includes(String(row.key))
       && (row.apiEquivalent === null || daily.includes((row.apiEquivalent.microUnits / 1_000_000).toFixed(6))));
   }, 'Visible daily values trace to this file own embedded rows.'),
-  check(29, (markup) => count(markup, /<h1\b/g) === 1 && count(markup, /<h2\b/g) >= 7
+  check(29, (markup) => count(markup, /<h1\b/g) === 1 && count(markup, /<h2\b/g) >= 6
+    && /<h[1-6]\b/.exec(markup)?.[0] === '<h1'
     && count(markup, /<caption>/g) >= 6 && count(markup, /scope="col"/g) >= 6
     && count(markup, /scope="row"/g) >= 6
     && count(markup, /class="table-scroll"[^>]+role="region"[^>]+tabindex="0"/g) >= 3 && everyTableInRegion(markup),

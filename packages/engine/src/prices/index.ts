@@ -1,4 +1,4 @@
-import snapshotData from './snapshots/p-0003.json' with { type: 'json' };
+import snapshotData from './snapshots/p-0004.json' with { type: 'json' };
 import type { StoreRecord } from '../store/index.js';
 
 export interface UnitPrices {
@@ -71,12 +71,16 @@ function matchesModel(model: string, key: string): boolean {
   return model === key || new RegExp(`^${key.replaceAll('-', '\\-')}-\\d{8}$`).test(model);
 }
 
+// The tier a record is priced and listed at: the log's own word where the tier column cannot say it.
+export const tierOf = (record: StoreRecord): string => record.tierName ?? record.tier;
+
 export function findPrice(record: StoreRecord): PriceRow | undefined {
   if (record.vendor === 'cursor' && record.cacheWrite5mTokens > 0) return undefined;
   if (!record.model) return undefined;
   const promptTokens = record.inputTokens + record.cacheReadTokens + record.cacheWrite5mTokens + record.cacheWrite1hTokens;
+  const tier = tierOf(record);
   return (snapshotData.rows as PriceRow[]).find((row) => {
-    if (row.tier !== record.tier || (record.vendor === 'codex' ? record.model !== row.model : !matchesModel(record.model ?? '', row.model))) return false;
+    if (row.tier !== tier || (record.vendor === 'codex' ? record.model !== row.model : !matchesModel(record.model ?? '', row.model))) return false;
     if (row.condition?.promptTokensAtMost !== undefined && promptTokens > row.condition.promptTokensAtMost) return false;
     if (row.condition?.promptTokensOver !== undefined && promptTokens <= row.condition.promptTokensOver) return false;
     return true;
@@ -92,7 +96,8 @@ export function priceRecord(record: StoreRecord): { priced: boolean; microUnits:
     [record.inputTokens, row.unitPrices.input],
     [record.outputTokens, row.unitPrices.output],
     [record.cacheReadTokens, row.unitPrices.cacheRead],
-    [record.cacheWrite5mTokens, row.unitPrices.cacheWrite5m],
+    // Codex has one kind of cache write, which its price pages give for 30 minutes.
+    [record.cacheWrite5mTokens, (record.vendor === 'codex' ? row.unitPrices.cacheWrite30m : row.unitPrices.cacheWrite5m) ?? null],
     [record.cacheWrite1hTokens, row.unitPrices.cacheWrite1h],
   ];
   if (components.some(([tokens, unit]) => tokens > 0 && unit === null)) {
@@ -109,10 +114,10 @@ export function buildPricesDocument(records: StoreRecord[]): PricesDocument {
   for (const record of records) {
     if (priceRecord(record).priced) continue;
     const model = record.model ?? 'unknown';
-    const key = `${model}\u0000${record.tier}`;
+    const key = `${model}\u0000${tierOf(record)}`;
     const found = unpriced.get(key);
     if (found) found.count += 1;
-    else unpriced.set(key, { model, tier: record.tier, count: 1 });
+    else unpriced.set(key, { model, tier: tierOf(record), count: 1 });
   }
   const rows: PriceListRow[] = (snapshotData.rows as PriceRow[]).map((row) => ({ ...row, priced: true }));
   for (const item of [...unpriced.values()].sort((left, right) => left.model.localeCompare(right.model) || left.tier.localeCompare(right.tier))) {

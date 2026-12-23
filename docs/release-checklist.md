@@ -45,4 +45,4 @@ git push origin aiplanaudit-v0.1.0
 
 The workflow fails before it installs anything if the tag's version is not the version in `packages/cli/package.json`. It then builds, runs the Ubuntu CI tests and publishes by trusted publishing (no token). A version with a hyphen, such as `0.2.0-rc.0`, goes to the `prerelease` dist-tag; any other version goes to `latest`.
 
-The workflow passes no provenance flag. While the repository is private the published version carries no provenance (npm refuses it from a private source); once the repository is public, trusted publishing attaches it without the flag.
+The workflow passes no provenance flag. A version published from a private repository carries no provenance because npm refuses it from a private source. From a public repository, trusted publishing attaches provenance without the flag.

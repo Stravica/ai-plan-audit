@@ -30,7 +30,7 @@ interface ParsedImport {
   sourceMachineIds: string[];
 }
 
-const nullableColumns = new Set<keyof StoreRecord>(['accountId', 'sessionId', 'parentSessionId', 'projectKey', 'model']);
+const nullableColumns = new Set<keyof StoreRecord>(['accountId', 'sessionId', 'parentSessionId', 'projectKey', 'model', 'tierName']);
 const integerColumns = new Set<keyof StoreRecord>([
   'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWrite5mTokens', 'cacheWrite1hTokens', 'reasoningTokens', 'sourceOffset',
 ]);
@@ -70,11 +70,12 @@ function validateRecord(value: unknown, rowNumber: number, csv = false): StoreRe
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ImportFormatError(`row ${rowNumber} is not an object`);
   const input = value as Record<string, unknown>;
   const expected = new Set<string>(recordColumns);
-  for (const column of recordColumns) if (!(column in input)) throw new ImportFormatError(`row ${rowNumber} is missing ${column}`);
+  // An export of 0.1.0 has no tierName.
+  for (const column of recordColumns) if (!(column in input) && column !== 'tierName') throw new ImportFormatError(`row ${rowNumber} is missing ${column}`);
   for (const column of Object.keys(input)) if (!expected.has(column)) throw new ImportFormatError(`row ${rowNumber} has unknown column ${column}`);
   const output: Record<string, unknown> = {};
   for (const column of recordColumns) {
-    const valueAtColumn = input[column];
+    const valueAtColumn = column === 'tierName' ? input[column] ?? null : input[column];
     if (nullableColumns.has(column)) {
       if (valueAtColumn === null || (csv && valueAtColumn === '')) output[column] = null;
       else if (typeof valueAtColumn === 'string') output[column] = valueAtColumn;
@@ -134,12 +135,13 @@ export function parseImport(input: string): ParsedImport {
   const rows = csvRows(input);
   if (rows.length === 0) return { format: 'csv', records: [], sourceMachineIds: [] };
   const header = rows.shift();
-  if (!header || header.length !== recordColumns.length || header.some((column, index) => column !== recordColumns[index])) {
+  const columns = header?.includes('tierName') ? recordColumns : recordColumns.filter((column) => column !== 'tierName');
+  if (!header || header.length !== columns.length || header.some((column, index) => column !== columns[index])) {
     throw new ImportFormatError('file is not an aiplanaudit CSV export');
   }
   const records = rows.map((row, index) => {
-    if (row.length !== recordColumns.length) throw new ImportFormatError(`CSV row ${index + 1} has the wrong number of columns`);
-    return validateRecord(Object.fromEntries(recordColumns.map((column, columnIndex) => [column, row[columnIndex]])), index + 1, true);
+    if (row.length !== columns.length) throw new ImportFormatError(`CSV row ${index + 1} has the wrong number of columns`);
+    return validateRecord(Object.fromEntries(columns.map((column, columnIndex) => [column, row[columnIndex]])), index + 1, true);
   });
   return { format: 'csv', records, sourceMachineIds: [...new Set(records.map((record) => record.machineId))].sort() };
 }

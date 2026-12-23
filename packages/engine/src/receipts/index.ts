@@ -1,9 +1,12 @@
+import type { DriftRow } from '../drift/index.js';
+import type { QuotaRow } from '../quota/report.js';
+import type { RateSummary } from '../rate/index.js';
 import { priceSnapshot } from '../prices/index.js';
 import { priceRecord } from '../prices/index.js';
 import { isUnknownEvent } from '../readers/unknown.js';
 import { coverageMachineScope, cursorCoverageSentences } from '../readers/cursor/coverage.js';
 import { cursorBilledUsageContent, readReportData, type CursorSourceSpan, type ReportDocument, type ReportOptions,
-  type ReportReceiptFacts } from '../report.js';
+  type ReportReceiptFacts, type UnpricedUsage, unpricedUsage } from '../report.js';
 import { hashValue, openStore, recordContent, type OpenStoreOptions, type Store } from '../store/index.js';
 import type { Correction } from '../store/index.js';
 
@@ -13,7 +16,10 @@ export interface ReportReceiptDocument {
   machines: string[]; accounts: Array<string | null>; dateRange: { since: string | null; until: string | null };
   heldFrom: Record<string, string | null>; dedupeRules: Record<string, string>; unknownEvents: Record<string, number>;
   unknownEventsScope: string;
-  unpricedModels: string[]; total: { rows: number; currency: 'USD'; microUnits: number | null };
+  unpricedModels: string[]; total: { rows: number; currency: 'USD'; microUnits: number | null;
+    // Not in a receipt of 0.1.0, as unpriced is not.
+    pricedPart?: { currency: 'USD'; microUnits: number } | null };
+  unpriced?: UnpricedUsage[];
   cursorBilled?: { amount: string; freeRows: number };
   cursorSources?: CursorSourceSpan;
   cursorCoverage?: string[];
@@ -33,14 +39,16 @@ export interface CursorImportReceiptDocument {
 
 export interface QuotaReceiptDocument {
   schema: 'aiplanaudit.receipt.v1'; kind: 'quota'; id: string; options: Record<string, unknown>;
+  // What was printed; a receipt of 0.1.0 has none, here and in the two below.
+  rows?: QuotaRow[];
 }
 
 export interface RateReceiptDocument {
-  schema: 'aiplanaudit.receipt.v1'; kind: 'rate'; id: string; options: Record<string, unknown>;
+  schema: 'aiplanaudit.receipt.v1'; kind: 'rate'; id: string; options: Record<string, unknown>; summaries?: RateSummary[];
 }
 
 export interface DriftReceiptDocument {
-  schema: 'aiplanaudit.receipt.v1'; kind: 'drift'; id: string; options: Record<string, unknown>;
+  schema: 'aiplanaudit.receipt.v1'; kind: 'drift'; id: string; options: Record<string, unknown>; rows?: DriftRow[];
 }
 
 export interface ReconcileReceiptDocument {
@@ -78,6 +86,16 @@ const cursorBilledTotal = (report: ReportDocument): { amount: string; freeRows: 
   }
   return seen ? { amount: `${Math.floor(hundredths / 100)}.${String(hundredths % 100).padStart(2, '0')}`, freeRows } : null;
 };
+
+function totals(report: ReportDocument): Pick<ReportReceiptDocument, 'total' | 'unpriced'> {
+  const priced = report.rows.every((row) => row.apiEquivalent);
+  const microUnits = report.rows.reduce((sum, row) => sum + ((row.apiEquivalent ?? row.pricedPart)?.microUnits ?? 0), 0);
+  return {
+    total: { rows: report.rows.length, currency: 'USD', microUnits: priced ? microUnits : null,
+      pricedPart: priced || report.rows.some((row) => row.pricedPart) ? { currency: 'USD', microUnits } : null },
+    unpriced: unpricedUsage(report.rows),
+  };
+}
 
 export function makeReceipt(store: Store, report: ReportDocument, args: ReportOptions, data = readReportData(store, args)): ReportReceiptDocument {
   const records = data.records;
@@ -119,7 +137,7 @@ export function makeReceipt(store: Store, report: ReportDocument, args: ReportOp
       ...records.filter((record) => !priceRecord(record).priced).map((record) => record.model ?? 'unknown'),
       ...(data.cursorBilledUsage ?? []).map((event) => event.model),
     ])].sort(),
-    total: { rows: report.rows.length, currency: 'USD' as const, microUnits: report.rows.every((row) => row.apiEquivalent) ? report.rows.reduce((sum, row) => sum + (row.apiEquivalent?.microUnits ?? 0), 0) : null },
+    ...totals(report),
     ...(billedTotal ? { cursorBilled: billedTotal } : {}),
     ...(data.cursorSources ? { cursorSources: data.cursorSources } : {}),
     ...(cursorCoverage.length > 0 ? { cursorCoverage } : {}),
@@ -147,8 +165,7 @@ export function makeReceiptFromFacts(report: ReportDocument, args: ReportOptions
     dedupeRules: dedupeRules(report.coverage.vendors.includes('cursor')),
     unknownEventsScope: 'this machine raw events only; imported records carry no raw events',
     unknownEvents, unpricedModels: facts.unpricedModels,
-    total: { rows: report.rows.length, currency: 'USD' as const,
-      microUnits: report.rows.every((row) => row.apiEquivalent) ? report.rows.reduce((sum, row) => sum + (row.apiEquivalent?.microUnits ?? 0), 0) : null },
+    ...totals(report),
     ...(billedTotal ? { cursorBilled: billedTotal } : {}),
     ...(facts.cursorSources ? { cursorSources: facts.cursorSources } : {}),
     ...(cursorCoverage.length > 0 ? { cursorCoverage } : {}),

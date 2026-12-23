@@ -18,6 +18,15 @@ function run(command, args, options = {}) {
   return result;
 }
 
+// npm pack --json prints a list of packages; from npm 12 it prints an object by package name. Both hold the same fields.
+function readPacked(stdout) {
+  let printed;
+  try { printed = JSON.parse(stdout); } catch { throw new Error('npm pack --json did not print JSON'); }
+  const entry = Object.values(printed ?? {})[0];
+  if (typeof entry?.filename !== 'string') throw new Error('npm pack did not return a tarball');
+  return entry;
+}
+
 run(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' });
 const root = await mkdtemp(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'aiplanaudit-pack-'));
 let telemetryServer;
@@ -26,11 +35,10 @@ try {
     cwd: path.resolve('packages', 'cli'),
     shell: process.platform === 'win32',
   });
-  const packed = JSON.parse(pack.stdout);
-  const tarballName = packed[0]?.filename;
-  if (typeof tarballName !== 'string') throw new Error('npm pack did not return a tarball');
+  const packed = readPacked(pack.stdout);
+  const tarballName = packed.filename;
   const tarball = path.join(root, tarballName);
-  const fileNames = (packed[0]?.files ?? []).map((file) => file.path);
+  const fileNames = (packed.files ?? []).map((file) => file.path);
   if (!fileNames.includes('LICENSE')) throw new Error('packed tarball did not list LICENSE');
   if (!fileNames.includes('README.md')) throw new Error('packed tarball did not list README.md');
   const prefix = path.join(root, 'prefix');
@@ -164,13 +172,18 @@ try {
   if (doctor.feed?.status !== 'disabled') throw new Error('packed doctor did not report feed facts');
   // SC1 and SC5 are collected and thrown together at the end, so neither hides the other or a later check.
   const candidateProblems = [];
-  if (doctor.priceSnapshot?.id !== 'p-0003') {
-    candidateProblems.push(`SC1: packed doctor names price snapshot ${doctor.priceSnapshot?.id}, expected p-0003`);
+  if (doctor.priceSnapshot?.id !== 'p-0004') {
+    candidateProblems.push(`SC1: packed doctor names price snapshot ${doctor.priceSnapshot?.id}, expected p-0004`);
   }
   const licenceHolder = (await readFile(path.join(installedPackage, 'LICENSE'), 'utf8')).split(/\r?\n/)[2];
   if (licenceHolder !== 'Copyright (c) 2026 Stravica Works Ltd') {
     candidateProblems.push(`SC5: packed LICENSE line 3 reads "${licenceHolder}"`);
   }
+  // IS27: what the npm page shows is read from the packed manifest, and its issues page is that of its own repository.
+  const packedManifest = JSON.parse(await readFile(path.join(installedPackage, 'package.json'), 'utf8'));
+  const issuesPage = `${packedManifest.repository.url.replace(/^git\+/, '').replace(/\.git$/, '')}/issues`;
+  if (packedManifest.bugs?.url !== issuesPage) candidateProblems.push(`IS27: packed bugs.url is ${packedManifest.bugs?.url}, expected ${issuesPage}`);
+  if (packedManifest.author !== 'Stravica Works Ltd') candidateProblems.push(`IS27: packed author is ${JSON.stringify(packedManifest.author)}`);
   if (!Array.isArray(doctor.findings)) throw new Error('packed doctor findings were invalid');
   const payload = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 11 }, seven_day: { used_percentage: 22 } } });
   const missingStore = path.join(root, 'missing-record-store');
@@ -203,7 +216,7 @@ try {
     settingsRoundTripEqual = createHash('sha256').update(restored).digest('hex') === beforeHash;
     if (!settingsRoundTripEqual) throw new Error('packed settings round trip changed bytes');
   }
-  // UC9-refuse (ruling 53 item 4): no packed text file (no NUL byte), read from the installed copy, still says update
+  // UC9-refuse: no packed text file (no NUL byte), read from the installed copy, still says update
   // checks are off. The sentences are the words file's text today of every changed and split entry, carried by script
   // from the approved words file as packages/cli/test/update-check-words.test.ts carries them in its `stale` list.
   const staleUpdateCheck = [

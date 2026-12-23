@@ -182,7 +182,7 @@ let lineIndex = 0;
 for (let file = 0; file < claudeFiles; file += 1) {
   const project = file % claudeProjects;
   const cwd = `/home/synthetic/work/project-${String(project).padStart(3, '0')}`;
-  const sessionId = uuid('claude-session', file);
+  const sessionId = uuid('claude-conversation', file);
   const folder = path.join(homes.claude, 'projects', `-home-synthetic-work-project-${String(project).padStart(3, '0')}`);
   const target = path.join(folder, `${sessionId}.jsonl`);
   let at = start + Math.floor(file * span / claudeFiles);

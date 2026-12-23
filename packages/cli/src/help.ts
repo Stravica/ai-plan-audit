@@ -10,6 +10,7 @@ const formatFlag = (flag: FlagDefinition): string => {
 };
 
 export function renderRootHelp(): string {
+  const environmentWidth = Math.max(...environmentDefinitions.map((item) => item.name.length)) + 2;
   const verbs = verbRegistry.map((verb) => `  ${verb.name.padEnd(20)}${verb.summary}`).join('\n');
   const flags = globalFlags.map(formatFlag).join('\n');
   return [
@@ -25,7 +26,7 @@ export function renderRootHelp(): string {
     flags,
     '',
     'Environment:',
-    ...environmentDefinitions.map((item) => `  ${item.name.padEnd(28)}${item.description}`),
+    ...environmentDefinitions.map((item) => `  ${item.name.padEnd(environmentWidth)}${item.description}`),
     '',
     'Exit codes:',
     `  ${exitCodeLine}`,

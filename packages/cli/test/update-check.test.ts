@@ -171,7 +171,7 @@ async function packageVersion(): Promise<string> {
 }
 
 // A home past its first run: a first report through the entry point shows the first-run notice on its stderr and
-// makes no feed request (ruling 49 item 5).
+// makes no feed request.
 async function pastFirstRun(home: string, feed: Feed): Promise<void> {
   const before = feed.requests.length;
   const first = await run(['report', '--json'], home, feed.url);
@@ -249,7 +249,7 @@ test('UC1-G1: past the first run, an ordinary command whose state record cannot 
       const document = feedDocument(await packageVersion());
       for (const feed of [setup, readOnlyFeed, controlFeed]) feed.setAnswer(document);
       await pastFirstRun(home, setup);
-      // Set-up ruled by ruling 53 item 1: telemetry's off choice saved, the store removed, a valid state file due.
+      // Set-up: telemetry's off choice saved, the store removed, a valid state file due.
       const off = await run(['telemetry', 'off'], home, setup.url);
       assert.equal(off.status, 0, off.stderr);
       await removeStore(home);
@@ -430,7 +430,7 @@ test('UC3: past the first run, the statusline hook, help, --help and bare --vers
   });
 });
 
-// UC3-mark (ruling 53 item 4): every registry verb is decided. The daily list runs the daily check; the never list
+// UC3-mark: every registry verb is decided. The daily list runs the daily check; the never list
 // does not. `telemetry` is one registry name for every action; `version` is daily without --check and never with it;
 // the `statusline` name is the hook. --help and bare --version are not registry names and are listed for completeness.
 const dailyVerbs = new Set(['statusline install', 'statusline remove', 'scan', 'sources', 'telemetry', 'report', 'quota',
@@ -475,10 +475,11 @@ test('UC4: a newer version on the feed ends stderr with the found-version line a
       assert.equal(newer.requests.length, 1, `UC4: the ordinary command made ${newer.requests.length} requests to the newer feed, expected 1`);
       assert.equal(found.status, plain.status);
       assert.equal(withoutTime(found.stdout), withoutTime(plain.stdout));
-      // U-24: `AI Plan Audit ${version} is available.` with ` Notes: ${notesUrl}` when the notes address is passed.
+      // The line ends with the command that updates; the notes address follows it when it is passed.
       const lines = found.stderr.split('\n').filter((line) => line !== '');
       const last = lines.at(-1) ?? '';
-      assert.ok(last === `AI Plan Audit ${newerVersion} is available.` || last === `AI Plan Audit ${newerVersion} is available. Notes: ${notesUrl}`,
+      const foundLine = `AI Plan Audit ${newerVersion} is available. Run npm install -g aiplanaudit to update.`;
+      assert.ok(last === foundLine || last === `${foundLine} Notes: ${notesUrl}`,
         `UC4: stderr does not end with the found-version line: ${JSON.stringify(found.stderr)}`);
       assert.equal(lines.filter((line) => line.startsWith(`AI Plan Audit ${newerVersion} is available.`)).length, 1, 'UC4: the found-version line is not written once');
     } finally {

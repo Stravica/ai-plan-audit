@@ -497,7 +497,8 @@ export function buildReconcile(store: Store, parsed: ParsedCcusage, options: Rec
     }
   }
   const daySet = new Set(rows.map((row) => row.day));
-  const quotaObservations = store.quotaObservations().filter((row) => row.vendor === parsed.vendor
+  // Fetched readings are for quota, rate and drift. Here a limit has no scope beside it, so one model's would read as the week's.
+  const quotaObservations = store.quotaObservations().filter((row) => row.vendor === parsed.vendor && row.source !== 'claudeUsage'
     && (!options.account || row.accountId === options.account) && (!options.machine || row.machineId === options.machine)
     && daySet.has(localDay(row.observedAt, options.timeZone)));
   const machineIds = [...new Set(records.map((record) => record.machineId))].sort();

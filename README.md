@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://aiplanaudit.app/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/mark-dark.svg"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/mark-light.svg" width="52" height="65" alt="AI Plan Audit mark, a receipt outline"></picture></a>
+  <a href="https://aiplanaudit.app/"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/mark.svg" width="52" height="52" alt="Stravica mark"></a>
 </p>
 
 <h1 align="center">AI Plan Audit</h1>
@@ -20,7 +20,7 @@ npm install -g aiplanaudit
 aiplanaudit --help
 ```
 
-Run `aiplanaudit report --by week` to see tokens and API-equivalent cost. It scans first.
+First, run `aiplanaudit report --by week` to see tokens and API-equivalent cost by week. It scans your local usage first.
 
 ```text
 aiplanaudit report --by week
@@ -62,14 +62,14 @@ Group reports by day, week, month, model, session or project.
 <td width="50%" valign="top">
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-quota-dark.svg"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-quota-light.svg" width="48" height="48" alt="Reported quota use"></picture><br>
 <strong>Reported quota use</strong><br>
-See quota windows exactly as each vendor reported them. It stores receipts.
+See quota windows exactly as each vendor reported them.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-receipt-dark.svg"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-receipt-light.svg" width="48" height="48" alt="Stored receipts"></picture><br>
 <strong>Stored receipts</strong><br>
-Reprint or reproduce a report receipt. Report receipts list date coverage, price sources, unpriced models and totals.
+Reprint any saved receipt or reproduce a report receipt. Report receipts list date coverage, price sources, unpriced models and totals. Saved quota, rate and drift receipts also print their figures, unless saved by an older version.
 </td>
 <td width="50%" valign="top">
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-html-dark.svg"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-html-light.svg" width="48" height="48" alt="Local HTML report"></picture><br>
@@ -128,7 +128,7 @@ The <code>prices --check</code> command makes network requests when you run it. 
 <td width="50%" valign="top">
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-settings-dark.svg"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-settings-light.svg" width="40" height="40" alt="Statusline settings"></picture><br>
 <strong>Claude quota capture</strong><br>
-Claude quota comes only from the statusline hook. In a terminal without <code>--yes</code>, <code>statusline install</code> shows the change and asks before writing.
+Claude quota comes from the status line hook or <code>quota --fetch</code> when you run it. In a terminal without <code>--yes</code>, <code>statusline install</code> shows the change and asks before writing.
 </td>
 </tr>
 </table>
@@ -137,11 +137,21 @@ Claude quota comes only from the statusline hook. In a terminal without <code>--
 
 Telemetry is on by default and starts sending on a later run, after you have seen the first-run notice. Telemetry has at most one send run per UTC day, posting one aggregate snapshot for each UTC day: today's and any kept ones, oldest first. To stop telemetry, run `aiplanaudit telemetry off`, or set `AIPLANAUDIT_TELEMETRY=off` or `DO_NOT_TRACK=1`. `aiplanaudit telemetry show` prints exactly what the next send run would post, without sending it.
 
+## Remove the tool and its data
+
+1. If you installed the Claude status line hook, run `aiplanaudit statusline remove` first. It needs the installed command.
+2. Run `aiplanaudit sources` to find the store, then delete the data folder that holds it. Deleting this folder permanently deletes your stored usage history and receipts.
+3. Run `npm uninstall -g aiplanaudit` last to remove the command.
+
 ## Docs
 
 - [Privacy](https://github.com/Stravica/ai-plan-audit/blob/HEAD/docs/privacy.md): What your store, exports and telemetry contain.
 - [Data sources](https://github.com/Stravica/ai-plan-audit/blob/HEAD/docs/data-sources.md): What AI Plan Audit reads and keeps.
 - [Reference](https://github.com/Stravica/ai-plan-audit/blob/HEAD/docs/reference.md): Commands, setup and technical details.
+
+## Report a problem
+
+Report problems on the [issues page](https://github.com/Stravica/ai-plan-audit/issues). The page is public, so leave out anything you want to keep to yourself.
 
 ## More on the site
 

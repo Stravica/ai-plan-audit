@@ -1,13 +1,13 @@
 import { makeQuotaObservation, ALL_MODELS_SCOPE } from '../../quota/index.js';
 import { hashValue, type QuotaObservation, type Store, type StoreRecord } from '../../store/index.js';
 import { applyCodexStateLine, asObject, codexRecord, newCodexFileState, takeRunningTotal, UNKNOWN_SESSION, usageFigures,
-  type CodexFileState, type CodexStateLine, type JsonObject } from './schema.js';
+  type CodexFileState, type CodexTiers, type JsonObject } from './schema.js';
+import { envelopeStateLine, field, iso, parseEnvelope, sessionOf } from './stored.js';
 
 // An earlier build read the later part of a grown file without the state its earlier lines give, and stored those rows with
 // the session "unknown". This puts them right from the stored raw events, which outlive the log file. A row is removed only
 // where the right row for its usage is written or already stored; a row that cannot be proved stays as it is.
 
-type Tiers = ReadonlyMap<string, StoreRecord['tier']>;
 type WrongRow = Pick<StoreRecord, 'id' | 'at' | 'sourceFile' | 'sourceOffset'>;
 interface StoredEvent { sourceOffset: number; eventKind: string; becameRecord: number; envelope: string }
 
@@ -16,20 +16,13 @@ interface StoredEvent { sourceOffset: number; eventKind: string; becameRecord: n
 const LEFT_KEY = 'codexRowsLeft';
 const TOTAL_ID = `codex:delta:${UNKNOWN_SESSION}:`;
 
-const field = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
-
-function parseEnvelope(text: string): JsonObject | undefined {
-  try { return asObject(JSON.parse(text)); } catch { return undefined; }
-}
-
-const envelopeStateLine = (kind: string, envelope: JsonObject): CodexStateLine => ({
-  kind, sessionId: field(envelope.sessionId), parentSessionId: (field(envelope.parentSessionId) ?? field(envelope.forkedFromId)) || null,
-  projectKey: field(envelope.projectKey) ?? null, accountId: field(envelope.accountHash) ?? null, model: field(envelope.model),
-  serviceTier: envelope.serviceTier,
-});
-
 // A usage line of the file with what the reader knows there.
-interface UsageLine { offset: number; envelope: JsonObject; usage: JsonObject; state: CodexFileState; becameRecord: boolean }
+interface UsageLine { offset: number; envelope: JsonObject; usage: JsonObject; state: CodexFileState; becameRecord: boolean;
+  // Which one of the lines with this running total it is, as its record's id says it from the second on.
+  again: string }
+
+// The hash of the running total in a wrong row's id, without the count a line that came back has.
+const hashOf = (row: WrongRow): string => row.id.slice(TOTAL_ID.length).split(':')[0] ?? '';
 
 interface TotalPlace { row: WrongRow; line: UsageLine; repeats: boolean }
 
@@ -42,31 +35,20 @@ interface FileWalk {
   perResponse: Map<string, UsageLine[]>;
 }
 
-const iso = (value: unknown): string | undefined => {
-  const at = field(value);
-  return at === undefined || Number.isNaN(Date.parse(at)) ? undefined : new Date(at).toISOString();
-};
-
-// The session in force at the line; with none, the one the line itself names.
-function sessionOf(line: UsageLine): string | undefined {
-  if (line.state.sessionId !== UNKNOWN_SESSION) return line.state.sessionId;
-  const own = field(line.envelope.sessionId);
-  return own && own !== UNKNOWN_SESSION ? own : undefined;
-}
-
-function rightRecord(line: UsageLine, sourceFile: string, machineId: string, databaseTiers: Tiers, ownTier: StoreRecord['tier'], hash?: string): StoreRecord | undefined {
+function rightRecord(line: UsageLine, sourceFile: string, machineId: string, databaseTiers: CodexTiers, own: Pick<StoreRecord, 'tier' | 'tierName'>, hash?: string): StoreRecord | undefined {
   const sessionId = sessionOf(line);
   if (sessionId === undefined) return undefined;
   const { state, envelope } = line;
-  const named = state.tier === 'standard' ? databaseTiers.get(sessionId) : state.tier;
+  const named = state.tier === 'standard' && state.tierName === null ? databaseTiers.get(sessionId) : state;
   const event = { timestamp: envelope.timestamp, payload: { response_id: envelope.responseId, model: envelope.model } };
   return codexRecord(line.usage, event, { machineId, sourceFile, sourceOffset: line.offset, sessionId, parentSessionId: state.parentSessionId,
-    projectKey: state.projectKey, accountId: state.accountId, model: state.model, tier: named ?? ownTier }, hash);
+    projectKey: state.projectKey, accountId: state.accountId, model: state.model, tier: (named ?? own).tier, tierName: (named ?? own).tierName ?? null },
+    hash === undefined ? undefined : hash + line.again);
 }
 
 type ReadingCheck = (envelope: JsonObject, state: CodexFileState) => void;
 
-function walkFile(store: Store, sourceFile: string, wrong: ReadonlyMap<number, WrongRow>, wrongIds: ReadonlySet<string>, databaseTiers: Tiers, onLimits: ReadingCheck): FileWalk {
+function walkFile(store: Store, sourceFile: string, wrong: ReadonlyMap<number, WrongRow>, wrongIds: ReadonlySet<string>, databaseTiers: CodexTiers, onLimits: ReadingCheck): FileWalk {
   const walk: FileWalk = { records: [], totals: [], shared: [], first: undefined, perResponse: new Map() };
   const state = newCodexFileState();
   let origin: UsageLine | undefined;
@@ -79,8 +61,8 @@ function walkFile(store: Store, sourceFile: string, wrong: ReadonlyMap<number, W
     // The time must be the line's own: a file written again from its start can leave another line's raw event here.
     const found = wrong.get(event.sourceOffset);
     const row = found && found.at === iso(envelope.timestamp) ? found : undefined;
-    const lineOf = (usage: JsonObject): UsageLine => ({ offset: event.sourceOffset, envelope, usage, state: { ...state },
-      becameRecord: event.becameRecord === 1 });
+    const lineOf = (usage: JsonObject, key = ''): UsageLine => ({ offset: event.sourceOffset, envelope, usage, state: { ...state },
+      becameRecord: event.becameRecord === 1, again: key.includes(':') ? key.slice(key.indexOf(':')) : '' });
     if (event.eventKind === 'token_usage_record') {
       const line = lineOf(asObject(envelope.usage) ?? {});
       const figures = usageFigures(line.usage);
@@ -94,8 +76,9 @@ function walkFile(store: Store, sourceFile: string, wrong: ReadonlyMap<number, W
     }
     const total = event.eventKind === 'event_msg/token_count' ? asObject(envelope.totalUsage) : undefined;
     if (total) {
-      const usage = takeRunningTotal(state, total, asObject(envelope.lastUsage), event.sourceOffset);
-      const line = lineOf(usage ?? {});
+      const taken = takeRunningTotal(state, total, asObject(envelope.lastUsage), event.sourceOffset);
+      const usage = taken?.usage;
+      const line = lineOf(usage ?? {}, taken?.key);
       if (usage) origin = line;
       if (usage && !row && line.becameRecord && wrongIds.has(TOTAL_ID + hashValue(JSON.stringify(total)))) walk.shared.push(line);
       if (row && origin) walk.totals.push({ row, line: usage ? line : { ...origin, envelope: { ...origin.envelope, lastUsage: envelope.lastUsage } }, repeats: !usage });
@@ -113,7 +96,7 @@ function perResponseId(line: UsageLine): string | undefined {
   return session === undefined ? undefined : `codex:delta:${session}:${hashValue(JSON.stringify(line.envelope.usage))}`;
 }
 
-function repairFile(store: Store, sourceFile: string, rows: WrongRow[], wrongIds: ReadonlySet<string>, databaseTiers: Tiers,
+function repairFile(store: Store, sourceFile: string, rows: WrongRow[], wrongIds: ReadonlySet<string>, databaseTiers: CodexTiers,
   onLimits: ReadingCheck): { done: Map<string, string>; restored: string[] } {
   // The wrong row's id, and the id of the row that now counts its usage.
   const done = new Map<string, string>();
@@ -131,7 +114,7 @@ function repairFile(store: Store, sourceFile: string, rows: WrongRow[], wrongIds
   };
   const put = (row: WrongRow, line: UsageLine, hash?: string): void => {
     const old = stored(row.id);
-    const right = old && rightRecord(line, sourceFile, store.machineId, databaseTiers, old.tier, hash);
+    const right = old && rightRecord(line, sourceFile, store.machineId, databaseTiers, old, hash);
     // A per-response row keeps its id: another id says the raw event is not the row's own.
     if (!old || !right || (right.id !== row.id && hash === undefined)) return;
     store.removeRecord(row.id);
@@ -142,14 +125,14 @@ function repairFile(store: Store, sourceFile: string, rows: WrongRow[], wrongIds
 
   for (const { row, line } of walk.records) {
     if (field(line.envelope.responseId)) put(row, line);
-    else if (row.id.startsWith(TOTAL_ID)) put(row, line, row.id.slice(TOTAL_ID.length));
+    else if (row.id.startsWith(TOTAL_ID)) put(row, line, hashOf(row));
   }
   const first = walk.first;
   const firstId = first && perResponseId(first.line);
   const pairOffset = first && isRight(firstId) ? first.pairOffset : undefined;
   for (const { row, line, repeats } of walk.totals) {
     if (!row.id.startsWith(TOTAL_ID)) continue;
-    const hash = row.id.slice(TOTAL_ID.length);
+    const hash = hashOf(row);
     if (first && row.sourceOffset > first.line.offset) {
       // The file counts by response here, so this usage is already on a per-response line.
       const last = asObject(line.envelope.lastUsage);
@@ -160,7 +143,7 @@ function repairFile(store: Store, sourceFile: string, rows: WrongRow[], wrongIds
       store.markNotRecord({ vendor: 'codex', sourceFile, sourceOffset: row.sourceOffset });
     } else if (repeats) {
       const session = sessionOf(line);
-      const sameId = session === undefined ? undefined : `codex:delta:${session}:${hash}`;
+      const sameId = session === undefined ? undefined : `codex:delta:${session}:${hash}${line.again}`;
       const earlier = isRight(sameId) ? sameId : rowAt(line);
       if (earlier) drop(row, earlier);
       // Both lines were read without a session and share one id, so the second line's zero took the first one's place.
@@ -176,7 +159,7 @@ function repairFile(store: Store, sourceFile: string, rows: WrongRow[], wrongIds
   const restored: string[] = [];
   for (const line of walk.shared) {
     if ((first && line.offset > first.line.offset) || line.offset === pairOffset) continue;
-    const right = rightRecord(line, sourceFile, store.machineId, databaseTiers, 'standard', hashValue(JSON.stringify(line.envelope.totalUsage)));
+    const right = rightRecord(line, sourceFile, store.machineId, databaseTiers, { tier: 'standard' }, hashValue(JSON.stringify(line.envelope.totalUsage)));
     if (!right || isRight(right.id) || rowAt(line)) continue;
     store.upsertRecord(right);
     restored.push(right.id);
@@ -230,7 +213,7 @@ function readingsOfOtherFiles(store: Store, readings: QuotaObservation[]): Set<s
 // --------------------------------------------------------------------------------------------------------- the one entry
 
 // Returns the id of the row that now counts each wrong row put right.
-export function repairCodexRows(store: Store, databaseTiers: Tiers): string[] {
+export function repairCodexRows(store: Store, databaseTiers: CodexTiers): string[] {
   const wrongRows = (): Map<string, WrongRow[]> => {
     const files = new Map<string, WrongRow[]>();
     for (const row of store.database.all<WrongRow>(`SELECT id, at, sourceFile, sourceOffset FROM records

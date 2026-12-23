@@ -75,11 +75,11 @@ test('doctor text and JSON include every diagnostic line', async () => {
   });
 });
 
-test('SC1: doctor --json names the p-0003 price snapshot', async () => {
+test('SC1: doctor --json names the p-0004 price snapshot', async () => {
   await withTempFolder(async (root) => {
     const result = run(['doctor', '--json'], root);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal((JSON.parse(result.stdout) as { priceSnapshot: { id: string } }).priceSnapshot.id, 'p-0003');
+    assert.equal((JSON.parse(result.stdout) as { priceSnapshot: { id: string } }).priceSnapshot.id, 'p-0004');
   });
 });
 
@@ -115,7 +115,7 @@ test('doctor uses info warn error findings and classifies every health fact', ()
   assert.equal(typeof exported.doctorFindings, 'function');
   const doctorFindings = exported.doctorFindings as (facts: unknown) => Array<{ kind: string; severity: string }>;
   const findings = doctorFindings({
-    store: { exists: true, integrityCheck: 'failed', driver: 'sql.js' },
+    store: { exists: true, integrityCheck: 'failed', driver: 'sql.js', driverReason: 'forced by AIPLANAUDIT_FORCE_WASM=1' },
     lock: { kind: 'unreadable', ageMs: 1, stale: false },
     statusline: { captureFailures: { nativeDriverUnavailable: 2 }, captureCountersValid: true },
     vendors: [{ vendor: 'claude', unknownEvents: 2, unparsedLines: 1, busyLogs: 0 },
@@ -124,7 +124,7 @@ test('doctor uses info warn error findings and classifies every health fact', ()
   });
   assert.deepEqual(new Map(findings.map((finding) => [finding.kind, finding.severity])), new Map([
     ['storeIntegrity', 'error'], ['wasmDriver', 'info'], ['storeLock', 'error'], ['captureFailure', 'warn'],
-    ['unknownEvents', 'warn'], ['unparsedLines', 'warn'], ['busyVendorFile', 'warn'], ['stalePriceSnapshot', 'warn'],
+    ['unknownEvents', 'warn'], ['unparsedLines', 'warn'], ['busyVendorFile', 'warn'], ['stalePriceSnapshot', 'info'],
   ]));
   const doctorMeetsFailOn = exported.doctorMeetsFailOn as
     (items: Array<{ severity: 'info' | 'warn' | 'error' }>, threshold?: 'info' | 'warn' | 'error') => boolean;

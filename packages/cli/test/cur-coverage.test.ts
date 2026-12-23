@@ -137,12 +137,12 @@ test('Cursor cache writes carry a duration marker without changing JSON CSV or C
       assert.match(table, /\* Cursor does not provide a duration for cache writes/);
 
       const rowKeys = ['apiEquivalent', 'cacheReadTokens', 'cacheWrite1hTokens', 'cacheWrite5mTokens', 'idleGaps',
-        'inputTokens', 'key', 'missCost', 'outputTokens', 'priced', 'reasoningTokens'];
+        'inputTokens', 'key', 'missCost', 'outputTokens', 'priced', 'pricedPart', 'reasoningTokens', 'unpriced'];
       assert.deepEqual(Object.keys(report.rows[0] ?? {}).sort(), rowKeys);
       assert.deepEqual(Object.keys((JSON.parse(JSON.stringify(report)) as { rows: unknown[] }).rows[0] ?? {}).sort(), rowKeys);
       const csv = formatReportCsv(report);
       assert.equal(csv.split('\r\n')[0],
-        'key,inputTokens,outputTokens,cacheReadTokens,cacheWrite5mTokens,cacheWrite1hTokens,reasoningTokens,idleGaps,cursorBilled,cursorFreeRows,missCostMicroUnits,apiEquivalentMicroUnits,priced');
+        'key,inputTokens,outputTokens,cacheReadTokens,cacheWrite5mTokens,cacheWrite1hTokens,reasoningTokens,idleGaps,cursorBilled,cursorFreeRows,missCostMicroUnits,apiEquivalentMicroUnits,priced,pricedPartMicroUnits,unpriced');
       assert.doesNotMatch(csv, /17\*/);
 
       const html = buildHtmlReport(store, { timeZone: 'UTC' }, new Date('2026-11-16T00:00:00.000Z')).html;

@@ -731,7 +731,9 @@ async function unusableCopy(root: string): Promise<string> {
 
 const settingsKind = (kind: string) => (error: unknown): boolean => error instanceof SettingsError && error.kind === kind;
 
-test('an attribute copy that never returns is stopped after its time limit and the edit refused', { timeout: 30_000 }, async () => {
+// The time limit is let pass only once the stand-in has said that it runs, so the test measures the tool and not how fast
+// this machine starts a program.
+test('an attribute copy that never returns is stopped after its time limit and the edit refused', { timeout: 60_000 }, async (t) => {
   if (process.platform === 'win32') return;
   await withSettingsEnvironment(async ({ root, config, home, env }) => {
     const target = path.join(config, 'settings.json');
@@ -742,18 +744,33 @@ test('an attribute copy that never returns is stopped after its time limit and t
     const pidFile = path.join(root, 'hung-cp.pid');
     const cp = await standInCopy(root, 'hang', `${gnuHelp}\necho $$ > ${JSON.stringify(pidFile)}\nexec sleep 3600`);
     const input = withHooks(await operationInput(root, config, home, env), { copyTool: { candidates: [cp], timeoutMs: 500 } });
-    const started = Date.now();
-    await assert.rejects(installStatusline(input), (error: unknown) => settingsKind('settingsAttributes')(error)
+    const wait = setTimeout;
+    const pause = (): Promise<void> => new Promise((resolve) => { wait(resolve, 20); });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let ended = false;
+    const install = installStatusline(input).finally(() => { ended = true; });
+    install.catch(() => undefined);
+    const hungPid = async (): Promise<number> => Number(await readFile(pidFile, 'utf8').catch(() => ''));
+    while (!ended && !(await hungPid() > 0)) await pause();
+    t.mock.timers.tick(499);
+    await pause();
+    assert.equal(ended, false, 'the edit waits for the copy until the time limit');
+    const passed = Date.now();
+    t.mock.timers.tick(1);
+    await assert.rejects(install, (error: unknown) => settingsKind('settingsAttributes')(error)
       && (error as SettingsError).exitCode === 3 && /did not finish within/.test((error as Error).message));
-    assert.ok(Date.now() - started < 10_000, 'refused soon after the time limit');
+    assert.ok(Date.now() - passed < 10_000, 'refused soon after the time limit');
+    t.mock.timers.reset();
     assert.equal(await readFile(target, 'utf8'), original);
     assert.equal((await lstat(target)).ino, before.ino);
     assert.equal(await readInstallRecord(input.storeOverride), undefined);
     assert.deepEqual((await readdir(config)).sort(), ['settings.json']);
     const release = await acquireStoreLock(path.dirname(installRecordPath(input.storeOverride)), 200);
     await release();
-    const pid = Number(await readFile(pidFile, 'utf8'));
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'the hung copy was killed');
+    const pid = await hungPid();
+    const gone = (): boolean => { try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; } };
+    for (const until = Date.now() + 10_000; !gone() && Date.now() < until;) await pause();
+    assert.ok(gone(), 'the hung copy was killed');
   });
 });
 

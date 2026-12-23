@@ -21,7 +21,7 @@ export async function updateResult(storeOverride: string | undefined, currentVer
 }
 
 export function formatNewerVersionNotice(version: string, notesUrl?: string): string {
-  return `AI Plan Audit ${version} is available.${notesUrl ? ` Notes: ${notesUrl}` : ''}`;
+  return `${'AI Plan Audit {version} is available. Run npm install -g aiplanaudit to update.'.replace('{version}', version)}${notesUrl ? ` Notes: ${notesUrl}` : ''}`;
 }
 
 export function formatUpdate(result: UpdateDocument): string {

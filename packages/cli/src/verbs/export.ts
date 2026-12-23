@@ -6,7 +6,7 @@ import { openStore, type Store } from '../../../engine/src/store/index.js';
 import type { ReportOptions } from '../../../engine/src/report.js';
 
 const csvCell = (value: unknown): string => {
-  const text = value === null ? '' : String(value);
+  const text = value === null || value === undefined ? '' : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
 

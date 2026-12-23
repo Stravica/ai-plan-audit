@@ -225,7 +225,7 @@ test('reasoned corrections use migration 4, preserve records and appear in the r
     const receipt = JSON.parse(run(['receipt', document.receiptId, '--json'], root).stdout);
     assert.equal(receipt.auditTrail.at(-1)?.reason, 'synthetic fixture alignment');
     const storeAfter = await openStore({ storeOverride: path.join(root, 'store'), readonly: true });
-    assert.equal(storeAfter.schemaVersion, 6);
+    assert.equal(storeAfter.schemaVersion, 7);
     assert.equal(recordContent(storeAfter.records()[0] as StoreRecord), beforeRecord);
     assert.equal(storeAfter.database.all('SELECT * FROM corrections').length, 1);
     await storeAfter.close();

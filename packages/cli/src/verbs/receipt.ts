@@ -1,4 +1,14 @@
-import { loadReceipt, type ReceiptDocument } from '../../../engine/src/receipts/index.js';
+import { unpricedLine } from '../../../engine/src/report.js';
+import { driftRowLines } from './drift.js';
+import { quotaRowLines } from './quota.js';
+import { rateSummaryLines } from './rate.js';
+import { loadReceipt, type ReceiptDocument, type ReportReceiptDocument } from '../../../engine/src/receipts/index.js';
+
+function total({ microUnits, pricedPart }: ReportReceiptDocument['total']): string {
+  const shown = microUnits ?? pricedPart?.microUnits;
+  if (shown === undefined) return 'unpriced';
+  return `$${(shown / 1_000_000).toFixed(6)}${microUnits === null ? '+' : ''} (${shown} micro-USD)`;
+}
 
 export const formatReceipt = (receipt: ReceiptDocument): string => {
   if (receipt.kind === 'import') return [
@@ -18,16 +28,20 @@ export const formatReceipt = (receipt: ReceiptDocument): string => {
     `# Receipt ${receipt.id}`, '', 'Kind: reconcile', `ccusage: ${receipt.ccusage.vendor} ${receipt.ccusage.version}`,
     `Corrections: ${receipt.auditTrail.map((item) => `${item.localDay}/${item.model}/${item.category}: ${item.reason}`).join('; ') || 'none'}`,
   ].join('\n');
-  if (receipt.kind === 'quota' || receipt.kind === 'rate' || receipt.kind === 'drift') return [
-    `# Receipt ${receipt.id}`, '', `Kind: ${receipt.kind}`, `Options: ${JSON.stringify(receipt.options)}`,
-  ].join('\n');
+  if (receipt.kind === 'quota' || receipt.kind === 'rate' || receipt.kind === 'drift') {
+    // The command's own lines, from what the receipt keeps; a receipt of 0.1.0 keeps none.
+    const lines = receipt.kind === 'quota' ? receipt.rows && quotaRowLines(receipt.rows)
+      : receipt.kind === 'rate' ? receipt.summaries && rateSummaryLines(receipt.summaries) : receipt.rows && driftRowLines(receipt.rows);
+    return [`# Receipt ${receipt.id}`, '', `Kind: ${receipt.kind}`, `Options: ${JSON.stringify(receipt.options)}`, ...(lines ? ['', ...lines] : [])].join('\n');
+  }
   return [
     `# Receipt ${receipt.id}`, '', `Price snapshot: ${receipt.priceSnapshotId}`,
     `Tools: ${receipt.tools.map((tool) => `${tool.vendor} ${tool.readerVersion}`).join(', ') || 'none'}`,
     `Machines: ${receipt.machines.join(', ') || 'none'}`, `Accounts: ${receipt.accounts.map((item) => item ?? 'null').join(', ') || 'none'}`,
     `Date range: ${receipt.dateRange.since ?? 'start'} to ${receipt.dateRange.until ?? 'end'}`,
     `Unknown events: ${Object.entries(receipt.unknownEvents).map(([kind, count]) => `${kind}=${count}`).join(', ') || 'none'} (${receipt.unknownEventsScope})`,
-    `Total: ${receipt.total.microUnits === null ? 'unpriced' : `$${(receipt.total.microUnits / 1_000_000).toFixed(6)} (${receipt.total.microUnits} micro-USD)`}`,
+    `Total: ${total(receipt.total)}`,
+    ...(receipt.unpriced ?? []).map(unpricedLine),
     ...(receipt.cursorCoverage ?? []),
   ].join('\n');
 };

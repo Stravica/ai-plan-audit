@@ -2,7 +2,7 @@
 
 AI Plan Audit stores your Claude Code, Codex and Cursor usage in a local SQLite store. It captures reported quota windows and stores receipts.
 
-- You can build a self-contained local HTML report and import and export records across machines. Reports include tokens, API-equivalent cost, quota rates, drift, reconciliation and the dated price snapshot.
+- You can build a self-contained local HTML report and import and export records across machines. Reports include tokens, API-equivalent cost, quota rates, drift and the dated price snapshot.
 - Cursor token counts come from its local log and are not billed figures. A Cursor usage export can add billed figures for its own span.
 - You can install or remove the Claude statusline hook. Removal restores the saved settings entry byte for byte.
 
@@ -39,10 +39,10 @@ node packages/cli/bin/aiplanaudit.js --help
 - If a file or symbolic link named `vendor-copies` blocks a required copy, the scan stops without removing it. If the data folder's volume has no room for a required copy, the scan stops and saves nothing.
 - On macOS and Linux, the store, `store.db`, is created with mode 0600. SQLite controls the initial permissions of the `-wal`, `-shm` and `-journal` files. On systems other than Windows, opening the store removes group and other permissions from `store.db` and its `-wal`, `-shm` and `-journal` files. Owner permissions stay unchanged.
 - Each failed statusline capture writes a `statusline-capture-failures.json.*.event` file in your data folder. When the count reaches 50 or more, that same tick tries to add the events to `statusline-capture-failures.json` and delete them. If the store lock is busy or files cannot be processed, the count can exceed 50. Unreadable events are skipped. `doctor` counts recorded failures and pending events.
-- `CLAUDE_CONFIG_DIR` is split with the operating system path delimiter. Its entries replace default Claude reads for that run.
+- `CLAUDE_CONFIG_DIR` is split with the operating system path delimiter. Its entries replace default Claude reads for that run. Scans accept several folders; `quota --fetch` requires one.
 - `CODEX_HOME` is split with the operating system path delimiter. Its entries replace the default Codex home for that run.
+- `AIPLANAUDIT_CLAUDE` names the Claude Code program for `quota --fetch` using an absolute path. Set it when `claude` is absent from the program search path, as often happens with timers. A relative path is a usage error.
 - `AIPLANAUDIT_FORCE_WASM=1` forces the bundled WASM SQLite fallback for diagnostics and tests.
-- `AIPLANAUDIT_TEST_COPY_FAILURE=ENOSPC` makes a copy fail as if the disk were full, for tests.
 - With `AIPLANAUDIT_TELEMETRY=off` set, any telemetry command saves the off choice. With this variable set, any command except `telemetry` or `statusline` also saves the off choice and sends no telemetry. Setting the variable does not clear queued snapshots. After you unset the variable, the choice stays off until you run `aiplanaudit telemetry on`. POSIX: `AIPLANAUDIT_TELEMETRY=off aiplanaudit telemetry status`. PowerShell: `$env:AIPLANAUDIT_TELEMETRY = "off"; aiplanaudit telemetry status`.
 - With `DO_NOT_TRACK=1` set, any telemetry command saves the off choice, with the same effect as `AIPLANAUDIT_TELEMETRY=off`. POSIX: `DO_NOT_TRACK=1 aiplanaudit telemetry status`. PowerShell: `$env:DO_NOT_TRACK = "1"; aiplanaudit telemetry status`.
 - Set `AIPLANAUDIT_UPDATE_CHECK=off` or `DO_NOT_TRACK=1` to stop update requests from every command. With either variable set, `version --check`, `doctor` and `update` report that update checks are off and name the variable. The `update` command still re-parses your local raw events. Your update-check choice is not saved. Update checks stay off only while you keep either variable set.
@@ -68,7 +68,7 @@ install the hook in the user settings file.
 
 Forms:
 
-- `aiplanaudit statusline install [--yes] [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit statusline install [--yes] [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
@@ -89,7 +89,7 @@ restore the user settings entry saved at install.
 
 Forms:
 
-- `aiplanaudit statusline remove [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit statusline remove [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
@@ -106,7 +106,7 @@ capture Claude quota and run the previous status line command.
 
 Forms:
 
-- `aiplanaudit statusline [--quiet] [--store <dir>]`
+- `aiplanaudit statusline [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
@@ -145,12 +145,12 @@ list local sources, the store and what is never taken, kept or sent.
 
 Forms:
 
-- `aiplanaudit sources [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit sources [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
 - This reads the location table and store metadata only, never transcript contents.
-- prices --check makes a network request when you run it. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them.
+- quota --fetch starts Claude Code, which makes its own request to Anthropic. prices --check makes a network request when you run it. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them.
 - Cursor token counts come from its local log and are not billed figures. Without --account or --machine, imported billed figures replace local log counts within each imported span.
 
 Examples:
@@ -164,11 +164,11 @@ show telemetry data or change your telemetry choice.
 
 Forms:
 
-- `aiplanaudit telemetry status [--json] [--quiet] [--store <dir>]`
-- `aiplanaudit telemetry show [--json] [--quiet] [--store <dir>]`
-- `aiplanaudit telemetry off [--json] [--quiet] [--store <dir>]`
-- `aiplanaudit telemetry on [--json] [--quiet] [--store <dir>]`
-- `aiplanaudit telemetry [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit telemetry status [--json] [--quiet] [--no-scan] [--store <dir>]`
+- `aiplanaudit telemetry show [--json] [--quiet] [--no-scan] [--store <dir>]`
+- `aiplanaudit telemetry off [--json] [--quiet] [--no-scan] [--store <dir>]`
+- `aiplanaudit telemetry on [--json] [--quiet] [--no-scan] [--store <dir>]`
+- `aiplanaudit telemetry [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
@@ -189,14 +189,14 @@ report tokens and API-equivalent cost from the store.
 
 Forms:
 
-- `aiplanaudit report [--by <day|week|month|model|session|project>] [reporting flags]`
+- `aiplanaudit report [--by <day|week|month|model|session|project>] [--no-receipt] [reporting flags]`
 
 Notes:
 
 - The default grouping is day. Local day boundaries apply unless --tz overrides them.
 - An idle gap is a gap over 30 minutes between consecutive records in one session; idleGaps counts those gaps.
 - Miss cost prices input and cache-write tokens at the matching input rate, rounded once per record.
-- A model or tier without a matching snapshot row is unpriced, never zero.
+- A model or tier without a matching snapshot row is unpriced, never zero. A + after a cost means usage without a price is excluded. The line below the table names each affected model and its token count.
 - The filtered record window is read once and shared with the receipt.
 
 Examples:
@@ -209,12 +209,14 @@ show quota windows exactly as each vendor reported them.
 
 Forms:
 
-- `aiplanaudit quota [--vendor <v>] [--account <a>] [--since <when>] [--json]`
+- `aiplanaudit quota [--fetch] [--timeout <seconds>] [--max-age <age>] [--fail-over <percent>] [--fail-on <severity>] [--no-receipt] [--json] [--csv] [--ndjson] [--quiet] [--no-scan] [--since <when>] [--until <when>] [--vendor <v>] [--account <a>] [--machine <m>] [--model <m>] [--store <dir>]`
 
 Notes:
 
 - Windows are never inferred and a missing value is shown as a gap.
 - Without a time bound, the latest observation in each reported series is shown.
+- With --fetch, you start Claude Code once to read and store plan limits. Claude Code makes its own call to Anthropic with its own login. Only this option starts Claude Code.
+- A fetched reading can be up to an hour old without any mark. --max-age cannot detect this. Checks fail when there is nothing to judge.
 
 Examples:
 
@@ -227,11 +229,11 @@ show tokens and API cost per reported quota percent.
 
 Forms:
 
-- `aiplanaudit rate [--vendor <v>] [--account <a>] [--until <when>] [--json]`
+- `aiplanaudit rate [--no-receipt] [reporting flags]`
 
 Notes:
 
-- Only rising pairs with the same reset time are usable.
+- rate uses only pairs of quota readings with a percentage rise. Both readings must have reset times less than 60 seconds apart.
 - The median uses the four complete weeks before the current week and needs two weeks of data.
 
 Examples:
@@ -245,7 +247,7 @@ compare this week with the personal four-week rate median.
 
 Forms:
 
-- `aiplanaudit drift [--vendor <v>] [--account <a>] [--until <when>] [--json]`
+- `aiplanaudit drift [--no-receipt] [reporting flags]`
 
 Notes:
 
@@ -263,7 +265,7 @@ show the dated price snapshot and unpriced models.
 
 Forms:
 
-- `aiplanaudit prices [--check] [reporting flags]`
+- `aiplanaudit prices [--check] [--json] [--csv] [--ndjson] [--quiet] [--no-scan] [--since <when>] [--until <when>] [--vendor <v>] [--account <a>] [--machine <m>] [--model <m>] [--store <dir>]`
 
 Notes:
 
@@ -303,17 +305,18 @@ Examples:
 
 ### receipt
 
-reprint or reproduce a report receipt.
+reprint any saved receipt or reproduce a report receipt.
 
 Forms:
 
-- `aiplanaudit receipt <id> [--json] [--store <dir>]`
-- `aiplanaudit receipt --for [--by <group>] [reporting flags]`
+- `aiplanaudit receipt <id> [--json] [--quiet] [--no-scan] [--store <dir>]`
+- `aiplanaudit receipt --for [--by <group>] [--json] [--quiet] [--no-scan] [--since <when>] [--until <when>] [--vendor <v>] [--account <a>] [--machine <m>] [--model <m>] [--tz <zone>] [--store <dir>]`
 
 Notes:
 
 - Receipts are read from the local store and never scan vendor files.
 - The --for form uses the same report filters and deterministic receipt id.
+- Saved receipts keep and reprint the rows from quota and drift, and the summaries from rate. Receipts saved by older versions still print without figures.
 
 Examples:
 
@@ -349,7 +352,7 @@ import Cursor billed usage from a usage CSV file.
 
 Forms:
 
-- `aiplanaudit cursor import <usage.csv> [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit cursor import <usage.csv> [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
@@ -366,12 +369,13 @@ merge an export from another machine idempotently.
 
 Forms:
 
-- `aiplanaudit import <file> [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit import <file> [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
 - Import reads only the named export file and the store, never vendor files or stdin.
 - JSON, NDJSON and CSV exports made with --all merge in one locked transaction.
+- After an import, report counts your local records and the imported records. Use --machine with report to count records from one machine only.
 
 Examples:
 
@@ -384,7 +388,7 @@ retry local raw events after reader upgrades.
 
 Forms:
 
-- `aiplanaudit update [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit update [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
@@ -404,7 +408,7 @@ show package, runtime, OS and store schema versions.
 
 Forms:
 
-- `aiplanaudit version [--check] [--json] [--store <dir>]`
+- `aiplanaudit version [--check] [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
@@ -423,15 +427,15 @@ check vendors, the store, prices and local capture health.
 
 Forms:
 
-- `aiplanaudit doctor [--fail-on <severity>] [--json] [--quiet] [--store <dir>]`
+- `aiplanaudit doctor [--fail-on <severity>] [--json] [--quiet] [--no-scan] [--store <dir>]`
 
 Notes:
 
 - Reports each vendor path and reader version, unknown and unparsed counts, store schema, driver, read-only integrity, size and lock state.
-- Reports capture failures by kind and the local price snapshot age. A snapshot older than 30 days is a warning.
+- Reports capture failures by kind and the local price snapshot age. A snapshot older than 30 days is a warning only when a newer version is known to exist. Otherwise it is information.
 - This command requests the release file (10 second limit) and reports the result on the Feed line. With AIPLANAUDIT_UPDATE_CHECK=off or DO_NOT_TRACK=1 set, it skips the request and names the variable.
 - --fail-on uses the shared info, warn and error ordering and exits 2 when a finding meets the threshold.
-- Doctor does not create a folder or file.
+- Doctor writes when upgrading a store from an older version. With DO_NOT_TRACK=1 or AIPLANAUDIT_TELEMETRY=off set, it saves your choice to stop telemetry. With telemetry on and neither variable set, it can queue and send the day's telemetry after its output, writing to and beside the store.
 
 Examples:
 
@@ -444,12 +448,12 @@ list verbs or show the manual for one verb.
 
 Forms:
 
-- `aiplanaudit help`
+- `aiplanaudit help [--quiet] [--no-scan] [--store <dir>]`
 - `aiplanaudit help <verb>`
 
 Notes:
 
-- Manual text and the README verb reference come from this registry.
+- Manual text and the docs/reference.md verb reference come from this registry.
 - Help never scans, writes or uses the network.
 
 Examples:
@@ -457,6 +461,68 @@ Examples:
 - `aiplanaudit help`
 - `aiplanaudit help report`
 <!-- verb-reference:end -->
+
+## Read Claude plan limits with `quota --fetch`
+
+Run `aiplanaudit quota --fetch` to start your installed Claude Code once. Claude Code makes its own call to Anthropic with its own login, as when you type `/usage`. If your Claude Code supports `/usage`, no model runs and no tokens are used. AI Plan Audit keeps each limit's kind, percentage used, reset time, scope and severity, plus the call time. Scope can be a model name. The rest of the report is dropped in memory. The command then prints `quota` as usual. Claude Code runs in the empty `claude-usage` folder inside AI Plan Audit's default data folder. `--store` and `AIPLANAUDIT_HOME` do not change this working folder.
+
+Only `quota --fetch` starts Claude Code. AI Plan Audit never reads Claude Code's login.
+
+Your own hooks and add-ons are off during this call. Hooks and add-ons managed by your organisation can still run. Claude Code may update its own files, as on any start.
+
+The report is not a documented Claude Code interface and may change. If it changes, AI Plan Audit reports the problem. A fetch error stores no new reading and prints no quota. Readings from a report are saved together or not at all.
+
+When Anthropic's request fails, `/usage` can return readings saved up to an hour earlier. The report does not mark them as older, so AI Plan Audit cannot tell. The printed time is the time of the call. `--max-age` therefore cannot catch these older readings.
+
+- `--fetch`: start your installed Claude Code once to read and store its plan limits.
+- `--timeout <seconds>`: give Claude Code 5 to 300 seconds to finish, instead of the default 30. Requires `--fetch`.
+- `--max-age <age>`: fail if the newest reading is missing, older than this age, or more than five minutes in the future. Use minutes, hours or days: `30m`, `2h`, `1d`. Requires `--vendor`.
+- `--fail-over <percent>`: fail if a limit is at or over this percentage, from 0 to 100. Requires `--vendor`.
+- `--fail-on <warning|critical>`: fail if a limit's severity reaches or exceeds this level. Severity is the vendor's word for how close a limit is. `normal` is below `warning`, which is below `critical`; any unknown word fails the check. Requires `--vendor`; Codex gives no severity, so `--vendor codex` is a usage error with this option.
+- `--no-receipt`: print without storing a receipt. Also works with `report`, `rate` and `drift`.
+
+`--max-age` checks only the vendor's newest reading. `--fail-over` and `--fail-on` check the newest reading of each limit, regardless of `--since`. Readings whose reset time has passed are excluded. Without a reset time, a reading is checked until it is older than its window. If the window is unknown, the age limit is seven days. You can combine the checks. They run after `quota` prints and list every failure on standard error.
+
+Checks fail when there are no readings left to judge. `--fail-on` also fails if a reading being checked has no severity. Readings from the Claude status line hook have no severity. Run `quota --fetch` to get a reading that can include it.
+
+`quota` uses these exit codes.
+
+| code | meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Usage error |
+| 2 | Operational failure or a failed check |
+| 3 | `folderUnusable`, `storeUnavailable`, or another file or transport error |
+| 4 | `claudeNotFound`: Claude Code could not start |
+| 5 | `claudeTimedOut`: Claude Code ran out of time |
+| 6 | `claudeFailed`: Claude Code ended with an error or a signal |
+| 7 | `noUsageReport`: no usage report available |
+| 8 | `noLimits`: no plan limits available |
+| 9 | `reportUnreadable`: the report could not be used |
+| 130, 143, 129 | Ctrl-C, termination signal or closed terminal, respectively: Claude Code stopped; no new reading stored |
+
+On a fetch error, `--json` prints one JSON document on standard output with `code` and `message`.
+
+In `quota --json`, find the plain Claude weekly limit with `vendor` exactly `claude`, `windowLabel` exactly `7d` and `scope` exactly `all-models`. For one model's weekly limit, keep those `vendor` and `windowLabel` values and match `scope` exactly to the model's name.
+
+| `scope` | Meaning |
+| --- | --- |
+| `all-models` | A session or weekly limit with no model or surface restriction. |
+| A model name, such as `Fable` | A limit for that model only. |
+| Model name followed by ` / ` and a surface, such as `Fable / desktop` | A limit for one model on one surface. The surface after ` / ` says where Claude is used, such as `desktop`. |
+| `all-models / ` followed by a surface, such as `all-models / desktop` | A limit for one surface with no model named, separate from the plain weekly limit. |
+| `not stated` | An unknown kind of limit with no scope given. |
+| Any scope above ending in ` / other`, such as `all-models / other` | The limit has a part this version does not know. |
+
+The field names and these `scope` texts are stable for scripts. Only changes to existing field names or these `scope` texts give the JSON a new schema name, replacing `aiplanaudit.quota.v1`.
+
+You can set up a timer to fetch readings without a screen. AI Plan Audit does not install a timer. Claude Code must already be signed in where the timer runs. Set `AIPLANAUDIT_CLAUDE` to its absolute path because timers often have a short program search path. Set `CLAUDE_CONFIG_DIR` to one Claude folder. Use `--no-receipt` to print without storing a receipt.
+
+```text
+CLAUDE_CONFIG_DIR=/home/you/.claude AIPLANAUDIT_CLAUDE=/home/you/.local/bin/claude aiplanaudit quota --fetch --json --no-receipt
+```
+
+AI Plan Audit has no login or token option by design: it never reads Claude Code's login.
 
 ## Detailed data sources
 
@@ -466,17 +532,23 @@ Examples:
 - `~/.config/claude/projects/`
 - the `projects/` folder below each `CLAUDE_CONFIG_DIR` entry
 
+Within Claude Code session folders inside project folders, `scan` skips `scratchpad` and `tool-results` because they hold working files, not transcripts. Folders with either name anywhere else are still read.
+
 `CLAUDE_CONFIG_DIR` entries are separated with the operating system path delimiter: `:` on macOS and Linux, and `;` on Windows. When it is set, its entries replace the two default reads for that run. Default, native Windows and WSL rows still appear in `aiplanaudit sources`; unconfirmed Windows and WSL rows are marked `unprobed` and are not treated as confirmed sources.
 
 Claude Code version values come from the transcript `version` field. A missing field is reported as `unknown`, never guessed. Claude stable record ids use message id, request id and iteration index, with byte offset as the fallback.
 
 For repeated Claude assistant lines with the same message id, request id and iteration index, the last line in that file wins. This keeps the final subagent token count while retaining one stable record id. Reader version `claude-2` re-reads a file once when its cursor was written by an older Claude reader. Records from files no longer on disk remain at their prior reader version and counts.
 
-Codex reads each configured home's `sessions/YYYY/MM/DD/rollout-*.jsonl`, `.jsonl.zst` files and both forms under `archived_sessions/`. `CODEX_HOME` entries are separated by the operating system path delimiter and replace `~/.codex` for that run. The CLI version comes only from `session_meta.payload.cli_version`. Codex stable record ids use the response id where present, else the session id and a digest of the cumulative token total. Unchanged zstd archives are skipped by compressed size and modification time; a changed archive is decompressed from the start and record ids dedupe it. When a Codex session file grows between scans, new lines keep the session, account and model given earlier in the file. A scan also corrects Codex usage stored without its session by earlier test releases, even from files no longer on disk, where stored events identify the session; otherwise, the usage stays as it was.
+Codex reads each configured home's `sessions/YYYY/MM/DD/rollout-*.jsonl`, `.jsonl.zst` files and both forms under `archived_sessions/`. `CODEX_HOME` entries are separated by the operating system path delimiter and replace `~/.codex` for that run. The CLI version comes only from `session_meta.payload.cli_version`. Codex stable record ids use the response id where present, else the session id and a digest of the cumulative token total. A running total that falls and then returns to earlier figures gets its own record id. Unchanged zstd archives are skipped by compressed size and modification time; a changed archive is decompressed from the start and record ids dedupe it. When a Codex session file grows between scans, new lines keep the session, account and model given earlier in the file. A scan also corrects Codex usage stored without its session by earlier test releases, even from files no longer on disk, where stored events identify the session; otherwise, the usage stays as it was.
 
 `session_index.jsonl` is inspected for session ids only. Names and titles are not projected. `logs_2.sqlite` is copied whole with its WAL and shared-memory files into the data folder's `vendor-copies` sub-folder on your computer. The copy is opened read-only for a thread-id to service-tier join when its schema has those columns. Rollout `thread_settings_applied` values take precedence. Busy or locked log databases are counted and skipped.
 
 The Codex reader never opens `auth.json`, `history.jsonl`, `config.toml`, any other Codex database or unrelated files or folders at the top level of the Codex home. The tool never saves credentials to its store or sends them. Native Windows and WSL rows remain `unprobed`.
+
+An unknown event is a log line of a kind the tool does not read. Your files are not faulty, but totals may be low if these events contain usage. `scan --json` and `doctor` list the kinds and counts. The events are kept so a newer version may read them.
+
+`event_msg/raw_response_completed` records uncounted usage from Codex's automatic approval reviews and is listed by `scan --json` and `doctor`.
 
 ## Cursor
 
@@ -490,7 +562,7 @@ A log record joins a conversation only when its time falls inside exactly one co
 
 A Cursor usage CSV supplies billed figures from its first event through its last event. In unfiltered reports, those file events count inside that inclusive span. In those reports, local log records are kept and count only outside imported spans. Billed figures stay separate from API-equivalent value and are shown without a currency label.
 
-The `statusline` hook reads the JSON supplied on stdin and keeps only reported `rate_limits` percentages and reset times. It never keeps session ids, names, prompt ids, paths, repository details, model or cost fields. Claude quota comes only from this hook. Codex quota comes from `rate_limits` blocks in rollouts. Plan names, credit fields and limit identifiers are discarded before storage.
+The `statusline` hook reads the JSON supplied on stdin and keeps only reported `rate_limits` percentages and reset times. It never keeps session ids, names, prompt ids, paths, repository details, model or cost fields. Claude quota also comes from `quota --fetch` when you run it. Codex quota comes from `rate_limits` blocks in rollouts. Plan names, credit fields and limit identifiers are discarded before storage.
 
 `statusline install` and `statusline remove` access only the user `settings.json`: the one folder named by a single `CLAUDE_CONFIG_DIR` entry, or the home Claude config folder when the variable is absent. A config folder symbolic link is followed only when its resolved target is a folder inside the resolved user home and has the same owner as that home. The resolved settings path is used for the undo record. They never access project, local, managed or account files. Install records only the exact prior `statusLine` member and hashes needed for undo; it does not copy the rest of the settings file.
 
@@ -498,7 +570,7 @@ The CLI reads its own `store.db` for `report`, `reconcile`, `prices`, `receipt`,
 
 `scan` writes usage in one transaction. It reads existing record ids without loading record bodies. `update` retries raw event envelopes written by older readers under the store lock. Converted Claude Code and Codex envelopes are marked as converted. Converted Cursor envelopes are deleted.
 
-`import <file>` reads only the named JSON, NDJSON or CSV export and the store. It does not read vendor files or stdin. It validates every row before opening a writable store. Records and one import receipt are then merged in one transaction under the store lock.
+`import <file>` reads only the named JSON, NDJSON or CSV export and the store. It does not read vendor files or stdin. It validates every row before opening a writable store. Records and one import receipt are then merged in one transaction under the store lock. Update the receiving machine before the machines that export to it. Version 0.1.0 refuses exports from 0.2.0; version 0.2.0 accepts exports from 0.1.0. If a scan corrects a record, importing it again does not update a copy already held in the receiving store. To get corrected figures there, import fresh exports made with `--all` from every machine into a new store.
 
 A report applies its window and filters on a read-only connection. It uses the same records for its receipt. A separate short write under the store lock then stores the receipt. Filtered JSON, CSV and NDJSON exports apply their filters in the query. They write rows as they are read, waiting when stdout cannot accept more.
 
@@ -510,7 +582,15 @@ Telemetry payload generation opens the store read-only. Creating the random inst
 
 The lock names its host and process. A same-host lock is removed only when its process is provably gone. A lock from another host is removed only after the stale age. A legacy lock without a host is checked as local. An unreadable lock is aged from its file modification time and becomes stale after five minutes.
 
-The shipped price snapshot is local. Network requests come from sending telemetry, from update checks and from `prices --check`, when you run it. It reads the LiteLLM model price JSON at `https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json`. It also reads the models.dev API JSON at `https://models.dev/api.json`. Both sources are used only to check prices. Each source has a 25-second deadline and a 16 MiB response limit. A failed source is named on stderr in every output format. A recognised response must contain at least one shipped model. The command prints differences and does not change the snapshot.
+Claude usage logged as fast uses Claude's fast prices. Codex's `priority` tier is Fast and uses fast prices. The `flex` and `ultrafast` tiers each have their own prices. The `default` tier, or no tier, uses standard prices. An unknown Codex tier is stored as read and has no price. A fast price removed from the vendor's page has no cache prices. Cached usage at that price has no cost shown, and the model is named.
+
+Codex's log records the tier you set, not the tier the server applied. The cost shown follows that setting.
+
+Codex cache writes use OpenAI's 30-minute cache write price. They are no longer counted again as ordinary input. The log does not distinguish 12-hour cache writes, so these also use the 30-minute price. Their published price is higher, so the cost shown can be too low.
+
+All usage is priced using the dated snapshot, rather than prices from the day of usage. If a price changed, older usage shows the snapshot's price.
+
+The shipped price snapshot is local. Network requests come from sending telemetry, from update checks and from `prices --check`, when you run it. It reads the LiteLLM model price JSON at `https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json`. It also reads the models.dev API JSON at `https://models.dev/api.json`. Both sources are used only to check prices. Each source has a 25-second deadline and a 16 MiB response limit. A failed source is named on stderr in every output format. A recognised response must contain at least one shipped model. The command prints differences and does not change the snapshot. `quota --fetch` starts Claude Code, which makes its own request to Anthropic.
 
 The configured aggregate endpoint is `https://aiplanaudit.app/api/v1/aggregate`. Telemetry sending is on by default. The configured release feed is `https://aiplanaudit.app/releases.json`. By default, AI Plan Audit checks for updates at most once every 24 hours, after an ordinary command's output. You can stop telemetry with `aiplanaudit telemetry off`. To stop update checks, set `AIPLANAUDIT_UPDATE_CHECK=off` or `DO_NOT_TRACK=1`. Test overrides for both endpoints must use loopback addresses.
 
@@ -522,12 +602,14 @@ When you run `update`, `version --check` or `doctor`, it makes one release file 
 
 `doctor` reads vendor location metadata, capture-failure counters and the local store. Its store integrity probe is `PRAGMA quick_check` on a read-only connection. It reports the packaged price snapshot age and the result of the update check. Unless you set `AIPLANAUDIT_UPDATE_CHECK=off` or `DO_NOT_TRACK=1`, it makes one release file request with a 10 second limit. With either variable set, it makes no update request and names the variable that turned checks off.
 
+The main SQLite driver comes prebuilt for macOS, Linux (glibc and musl) and Windows, each on x64 and arm64. Other systems, such as 32-bit ARM Linux, use the bundled WASM SQLite fallback. `doctor` shows a warning when the fallback is in use. The fallback refuses stores larger than 64 MiB or with a non-empty WAL file beside them. A WAL file holds writes the main driver has not merged into the store.
+
 The status line hook checks for the native SQLite driver before opening the store. If the native driver is unavailable, capture is skipped and counted for `doctor`; the WASM database is not loaded on the hook path.
 
 AI Plan Audit does not save prompt or response text or Cursor auth keys to `store.db`. It never reads keychains, browser cookies, or other apps' data. A transcript line is parsed in memory only long enough to project an allow-listed metadata envelope; text and clear paths are discarded before storage.
 
 Exports default to every record without machine and account identity fields. `--all` includes those hashed or local identifiers and schema metadata for a later idempotent import. JSON uses schema `aiplanaudit.export.v1`; CSV and NDJSON carry the same record fields.
 
-HTML export produces a local report file with embedded `aiplanaudit.report.v1` JSON, inline styles and inline brand artwork. It cannot be imported as usage records. Embedded JSON omits session rows and machine ids by default. `--full-session-ids` includes every filtered session row with session ids, and includes machine ids. The file has no executable script, external asset or network request. Unrecorded reconciliation values show `No data`.
+HTML export produces a local report file with embedded `aiplanaudit.report.v1` JSON, inline styles and inline brand artwork. It cannot be imported as usage records. Embedded JSON omits session rows and machine ids by default. `--full-session-ids` includes every filtered session row with session ids, and includes machine ids. The file has no executable script, external asset or network request.
 
 Cursors, raw event envelopes, corrections, receipts and the local price snapshot stay on the machine that read the source files. They are never exported or imported. Imported records carry no stored cost, so the receiving machine prices them with its own snapshot and creates receipts for its own totals.

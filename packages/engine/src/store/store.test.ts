@@ -87,8 +87,9 @@ test('forced WASM refuses a store with uncheckpointed WAL rows without changing 
       source.exec('DROP TABLE cursorBilledUsage');
       source.run("UPDATE meta SET value = '4' WHERE key = 'schemaVersion'");
       source.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      source.run(`INSERT INTO records VALUES (${Array.from({ length: 20 }, () => '?').join(', ')})`,
-        Object.values(record('in-wal', 2)));
+      const inWal = record('in-wal', 2);
+      source.run(`INSERT INTO records (${Object.keys(inWal).join(', ')}) VALUES (${Object.keys(inWal).map(() => '?').join(', ')})`,
+        Object.values(inWal));
       await mkdir(targetFolder);
       for (const suffix of ['', '-wal', '-shm']) {
         await copyFile(`${sourceFile}${suffix}`, path.join(targetFolder, `store.db${suffix}`));
@@ -101,7 +102,7 @@ test('forced WASM refuses a store with uncheckpointed WAL rows without changing 
     assert.ok((await stat(files[1] ?? '')).size > 0);
     const before = await Promise.all(files.map((file) => readFile(file)));
     await assert.rejects(openStore({ storeOverride: targetFolder, forceWasm: true }),
-      /The WASM SQLite fallback cannot open a store with a non-empty WAL file\. Use the prebuilt SQLite driver\.$/);
+      /The WASM SQLite fallback cannot open a store with a non-empty WAL file\. If AIPLANAUDIT_FORCE_WASM is set, unset it; otherwise use a machine with a prebuilt SQLite driver\.$/);
     assert.deepEqual(await Promise.all(files.map((file) => readFile(file))), before);
 
     const native = await openStore({ storeOverride: targetFolder, readonly: true });
@@ -144,7 +145,7 @@ test('a schema 2 store migrates quota observations on its first write', async ()
     database.run("UPDATE meta SET value = '2' WHERE key = 'schemaVersion'");
     await database.close();
     const migrated = await openStore({ storeOverride: folder });
-    assert.equal(migrated.schemaVersion, 6);
+    assert.equal(migrated.schemaVersion, 7);
     assert.equal(migrated.database.get<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'quotaObservations'")?.name, 'quotaObservations');
     await migrated.close();
   });
@@ -159,7 +160,7 @@ test('a schema 3 read migrates corrections before opening read-only', async () =
     database.run("UPDATE meta SET value = '3' WHERE key = 'schemaVersion'");
     await database.close();
     const migrated = await openStore({ storeOverride: folder, readonly: true });
-    assert.equal(migrated.schemaVersion, 6);
+    assert.equal(migrated.schemaVersion, 7);
     assert.equal(migrated.database.get<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'corrections'")?.name, 'corrections');
     await migrated.close();
   });
@@ -168,13 +169,13 @@ test('a schema 3 read migrates corrections before opening read-only', async () =
 test('stores newer than the binary are refused without changing their contents', async () => {
   await withTempFolder(async (folder) => {
     const created = await openStore({ storeOverride: folder });
-    created.database.run("UPDATE meta SET value = '7' WHERE key = 'schemaVersion'");
+    created.database.run("UPDATE meta SET value = '8' WHERE key = 'schemaVersion'");
     const digest = storeDigest(created);
     await created.close();
     const file = path.join(folder, 'store.db');
     const bytes = await readFile(file);
     for (const readonly of [true, false]) {
-      await assert.rejects(openStore({ storeOverride: folder, readonly }), /store schema 7 is newer than binary schema 6/);
+      await assert.rejects(openStore({ storeOverride: folder, readonly }), /store schema 8 is newer than binary schema 7/);
       const database = await openDatabase({ file, readonly: true });
       assert.equal(storeDigest({ database } as Store), digest);
       await database.close();

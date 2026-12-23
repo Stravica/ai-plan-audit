@@ -13,10 +13,10 @@ import { RELEASE_FEED_URL } from '../../../engine/src/update/index.js';
 export interface SourcesDocument {
   schema: 'aiplanaudit.sources.v1';
   locations: Awaited<ReturnType<typeof detectedLocations>>;
-  store: { path: string; status: 'found' | 'missing'; access: 'read-only; only stores from earlier test releases are upgraded first' };
+  store: { path: string; status: 'found' | 'missing'; access: 'read-only; stores from any older version are upgraded first' };
   vendorVersions: Array<{ vendor: string; detected: string[]; readerVersion: string | null; status: 'available' | 'not yet'; coverage?: string[] }>;
   networkEndpoints: string[];
-  networkSummary: 'prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them';
+  networkSummary: 'quota --fetch starts Claude Code, which makes its own request to Anthropic. prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them';
   namedFiles: string[];
   copiedNotSaved: string[];
   cursorDatabaseCopy: string;
@@ -24,6 +24,7 @@ export interface SourcesDocument {
   readNotKept: string[];
   neverRead: string[];
   statusline: { settingsFile: string; settingsAccess: 'install and remove only'; stdin: string; kept: string };
+  quotaFetch: { kept: string };
 }
 
 export function sourceVersions(store: Awaited<ReturnType<typeof openStore>>): Map<string, Set<string>> {
@@ -56,6 +57,8 @@ export const CURSOR_USAGE_FILE_READ = [
   'cursor import reads every PR Author, Repo, PR Number, Cloud Agent ID and Automation ID cell from the usage CSV you name. It keeps one total count of non-blank cells across these five optional columns. Their values are kept only in each stored row hash to prevent duplicates on re-import',
 ];
 
+const KEPT_FROM_FETCH = 'Kept from quota --fetch: limit kind, percentage used, reset time, scope, severity and call time';
+
 export async function sourcesResult(storeOverride?: string): Promise<SourcesDocument> {
   const exists = await storeExists(storeOverride);
   const versions = new Map<string, Set<string>>([['claude', new Set()], ['codex', new Set()], ['cursor', new Set()]]);
@@ -77,7 +80,7 @@ export async function sourcesResult(storeOverride?: string): Promise<SourcesDocu
   return {
     schema: 'aiplanaudit.sources.v1',
     locations: await detectedLocations(),
-    store: { path: storeFile(storeOverride), status: exists ? 'found' : 'missing', access: 'read-only; only stores from earlier test releases are upgraded first' },
+    store: { path: storeFile(storeOverride), status: exists ? 'found' : 'missing', access: 'read-only; stores from any older version are upgraded first' },
     vendorVersions: [
       { vendor: 'claude', detected: [...(versions.get('claude') ?? [])].sort(), readerVersion: CLAUDE_READER_VERSION, status: 'available' },
       { vendor: 'codex', detected: [...(versions.get('codex') ?? [])].sort(), readerVersion: CODEX_READER_VERSION, status: 'available' },
@@ -85,7 +88,7 @@ export async function sourcesResult(storeOverride?: string): Promise<SourcesDocu
         status: 'available', ...(cursorCoverage.length > 0 ? { coverage: cursorCoverage } : {}) },
     ],
     networkEndpoints: [PRICE_CHECK_URLS.litellm, PRICE_CHECK_URLS.modelsDev, TELEMETRY_ENDPOINT, RELEASE_FEED_URL],
-    networkSummary: 'prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them',
+    networkSummary: 'quota --fetch starts Claude Code, which makes its own request to Anthropic. prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them',
     namedFiles: ['reconcile --ccusage reads the named ccusage daily JSON file and scans vendor files first unless --no-scan is passed',
       'update-check.json records the check time and any newer version on your machine only, unless checks are off', ...CURSOR_USAGE_FILE_READ],
     copiedNotSaved: CURSOR_COPIED_NOT_SAVED,
@@ -97,6 +100,7 @@ export async function sourcesResult(storeOverride?: string): Promise<SourcesDocu
     statusline: { settingsFile: 'the user settings.json selected by CLAUDE_CONFIG_DIR or the home config folder',
       settingsAccess: 'install and remove only', stdin: 'statusline JSON supplied by Claude Code',
       kept: 'rate_limits percentages and reset times only' },
+    quotaFetch: { kept: KEPT_FROM_FETCH.slice(KEPT_FROM_FETCH.indexOf(': ') + 2) },
   };
 }
 
@@ -104,13 +108,14 @@ export function formatSources(result: SourcesDocument): string {
   return [
     'Local sources:',
     ...result.locations.map((row) => `  ${row.vendor} (${row.environment}, ${row.verification}): ${row.path} [${row.status}]`),
-    `Store (read-only; only stores from earlier test releases are upgraded first): ${result.store.path} [${result.store.status}]`,
+    `Store (read-only; stores from any older version are upgraded first): ${result.store.path} [${result.store.status}]`,
     ...result.vendorVersions.map((vendor) => `${vendor.vendor}: ${vendor.status}${vendor.detected.length ? `, versions ${vendor.detected.join(', ')}` : ''}${vendor.coverage?.length ? `; ${vendor.coverage.join('; ')}` : ''}`),
     `Network endpoints: ${result.networkSummary}`,
     'Named files:',
     ...result.namedFiles.map((item) => `  ${item}`),
     `Statusline settings: ${result.statusline.settingsFile} (${result.statusline.settingsAccess})`,
     `Kept from statusline input: ${result.statusline.kept}`,
+    KEPT_FROM_FETCH,
     'Copied fields (never saved to store.db):',
     ...result.copiedNotSaved.map((item) => `  ${item}`),
     `Cursor database copy: ${result.cursorDatabaseCopy}`,

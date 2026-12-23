@@ -11,9 +11,12 @@ import { spawnEnv } from '../packages/cli/test/spawn-env.mjs';
 const parameters = JSON.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'real-shape-store.json'), 'utf8'));
 // Both digests are of the output with the price snapshot's id and date and every receipt id replaced, so a new snapshot
 // moves neither. The values replaced are read from the output itself.
-const BASE_FOUR_WEEK_HTML_STABLE_SHA256 = '7180f63086f4b53cfeeaf0744df525bf88aebb0f2a72c6a5a112741577850616';
+// Of the HTML, the five data sections byte for byte and the embedded report: the opening and the rest are words, and the
+// Reconcile section is gone from 0.2.0. pricedPart and unpriced are new in 0.2.0 and are left out of both.
+const BASE_FOUR_WEEK_HTML_STABLE_SHA256 = '3846508934de365be17c67844f31783a20c990e308a74223558da0c16bc8c765';
 // The UTC receipt's printed body. Measured report children name UTC so day grouping is independent of the parent zone.
-const BASE_FULL_REPORT_RECEIPT_BODY_STABLE_SHA256 = '3a8496ae1e47617e5edfd4100088e2c7f64cf7f4dcc6dc728c68db4e247598a3';
+// A snapshot's list of price pages is left out as well: it moves with the snapshot.
+const BASE_FULL_REPORT_RECEIPT_BODY_STABLE_SHA256 = 'f1215f43b28cd13419a90fe9d6e3cef6049e64cd8497473bcad18defe0788e5e';
 const started = process.hrtime.bigint();
 const root = await mkdtemp(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'aiplanaudit-memory-test-'));
 const scratchEnv = {
@@ -41,6 +44,17 @@ function withoutSnapshot(text, { priceSnapshotId, priceSnapshotDate }) {
 }
 
 const stableDigest = (text, snapshot) => createHash('sha256').update(withoutSnapshot(text, snapshot)).digest('hex');
+const withoutFields = (value, fields) => JSON.stringify(value, (field, held) => fields.includes(field) ? undefined : held);
+
+// The HTML from the first data section to the end of the last one.
+function dataSections(html) {
+  const start = html.indexOf('<section id="activity"');
+  const ends = ['<section id="reconcile"', '<footer'].map((mark) => html.indexOf(mark, start)).filter((index) => index > start);
+  assert.ok(start > 0 && ends.length > 0, 'the HTML has no data sections');
+  const sections = html.slice(start, Math.min(...ends)).trim();
+  for (const id of ['activity', 'totals', 'cache', 'quota', 'rates']) assert.ok(sections.includes(`<section id="${id}"`), `the HTML has no section ${id}`);
+  return sections;
+}
 
 function run(args, env = scratchEnv) {
   const result = spawnSync(process.execPath, args, { encoding: 'utf8', env: spawnEnv(env) });
@@ -146,8 +160,9 @@ async function measureReport(fullStore, mode) {
       { ...scratchEnv, TZ: 'UTC', DO_NOT_TRACK: '1' }).trim();
     const receipt = JSON.parse(printed);
     assert.equal(receipt.id, measurement.receiptId);
+    assert.ok(receipt.priceSources.length > 0 && receipt.priceSources.every((source) => source.startsWith('https://')), 'the receipt names no price pages');
     return { peakMiB: measurement.peakMiB, wallSeconds: measurement.wallSeconds,
-      receiptId: measurement.receiptId, receiptBodyDigest: stableDigest(printed, { priceSnapshotId: receipt.priceSnapshotId }),
+      receiptId: measurement.receiptId, receiptBodyDigest: stableDigest(withoutFields(receipt, ['pricedPart', 'unpriced', 'priceSources']), { priceSnapshotId: receipt.priceSnapshotId }),
       outputSha256: measurement.outputSha256 };
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -227,13 +242,14 @@ async function measureScan(fullStore) {
 // Node 22 margin would be that spread, and 6.5 is under it.
 // The gap cannot see a hold that every scan carries, single-vendor scans too: the store holding every third raw event
 // (about 106 MiB of strings) took the whole fresh peak from 123.6 to 267.9 MiB on Node 22 and from 146.3 to 419.1 MiB
-// on Node 24, gaps 23.8 and 33.2, green. So the whole peak has its own bound. Clean whole peaks at this scale: at most
-// 146.8 MiB on Linux and 156.4 MiB on macOS; CI at 6293952 on Node 22, 127.0 to 139.9 on Ubuntu and 133.4 to 147.7 on
-// macOS. Before the pieces the macOS repeat peaked at 217.0 MiB (a4e5256), a whole scan the product shipped with, so
-// the bound sits above it: 225 MiB, 68.6 over the worst clean peak and 42.9 under the smaller of those two breaks.
+// on Node 24, gaps 23.8 and 33.2, green. So the whole peak has its own bound, for the fresh scan and the repeat. Clean
+// whole peaks at this scale: at most 146.8 MiB on Linux and 156.7 MiB on macOS. The worst, 156.7, plus one more heap step
+// as above, 16.5, is 173.2: 180 MiB. The bound was 225 before, to sit above a macOS repeat that peaked at 217.0 MiB
+// (a4e5256); that was a build before the 1 MiB pieces and is not one that ships. 225 was too wide: a scan that peaked at
+// 197 to 204 MiB on Linux under Node 22 passed it, where one that peaked at 355 MiB on macOS under Node 24 did not.
 const WHOLE_SCAN_SCALE = 0.5;
 const WHOLE_SCAN_GAP_MIB = 50;
-const WHOLE_SCAN_PEAK_MIB = 225;
+const WHOLE_SCAN_PEAK_MIB = 180;
 
 async function measureWholeScan() {
   const sectionStarted = process.hrtime.bigint();
@@ -403,7 +419,7 @@ try {
 
   const fallbackRefusal = measure(fullStore, path.join(root, 'wasm-refused.html'), { forceWasm: true, mode: 'refusal' });
   Object.assign(figures, { fallbackRefusal });
-  const refusalMessage = 'aiplanaudit: The WASM SQLite fallback cannot safely open stores larger than 64 MiB. Use the prebuilt SQLite driver or a store at most 64 MiB.\n';
+  const refusalMessage = 'aiplanaudit: The WASM SQLite fallback cannot safely open stores larger than 64 MiB. If AIPLANAUDIT_FORCE_WASM is set, unset it; otherwise use a machine with a prebuilt SQLite driver or a new folder with --store.\n';
   assert.equal(fallbackRefusal.exitCode, 2, fallbackRefusal.stderr);
   assert.equal(fallbackRefusal.stderr, refusalMessage);
   assert.equal(fallbackRefusal.bytes, 0, 'refused fallback export wrote output');
@@ -422,9 +438,9 @@ try {
   const embeddedSource = /id="report-data">([\s\S]*?)<\/script>/.exec(html)?.[1];
   assert.ok(embeddedSource, 'streamed HTML has no embedded report');
   const embedded = JSON.parse(embeddedSource);
-  const baseDigest = stableDigest(html, { priceSnapshotId: embedded.coverage.priceSnapshotId,
+  const baseDigest = stableDigest(`${dataSections(html)}\n${withoutFields(embedded, ['pricedPart', 'unpriced'])}`, { priceSnapshotId: embedded.coverage.priceSnapshotId,
     priceSnapshotDate: String(embedded.coverage.priceSnapshotDate) });
-  assert.equal(baseDigest, BASE_FOUR_WEEK_HTML_STABLE_SHA256, 'streamed HTML differs from the starting HTML bytes');
+  assert.equal(baseDigest, BASE_FOUR_WEEK_HTML_STABLE_SHA256, 'the data sections or the embedded report of the streamed HTML differ from the starting ones');
   const cli = spawnSync(process.execPath, ['packages/cli/bin/aiplanaudit.js', 'report', '--by', 'day', '--json', '--no-scan', '--store', fixtureStore], {
     encoding: 'utf8', env: spawnEnv(scratchEnv),
   });

@@ -5,8 +5,9 @@ export interface ExportDocument { schema: 'aiplanaudit.export.v1'; meta: { schem
 export type ExportRecord = StoreRecord | Omit<StoreRecord, 'machineId' | 'accountId'>;
 
 export function projectExportRecord(record: StoreRecord, all: boolean): ExportRecord {
-  if (all) return record;
-  const projected = { ...record } as Partial<StoreRecord>;
+  // Every exported record has the field, empty where the log's tier word is no other than tier.
+  const projected: Partial<StoreRecord> = { ...record, tierName: record.tierName ?? null };
+  if (all) return projected as StoreRecord;
   delete projected.machineId;
   delete projected.accountId;
   return projected as Omit<StoreRecord, 'machineId' | 'accountId'>;

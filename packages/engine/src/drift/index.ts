@@ -12,7 +12,7 @@ export interface DriftRow {
 }
 
 export interface DriftDocument {
-  schema: 'aiplanaudit.drift.v1'; generatedAt: string; coverage: Coverage; receiptId: string; rows: DriftRow[];
+  schema: 'aiplanaudit.drift.v1'; generatedAt: string; coverage: Coverage; receiptId: string | null; rows: DriftRow[];
 }
 
 export function buildDrift(store: Store, options: RateOptions, now = new Date()): DriftDocument {
@@ -29,9 +29,12 @@ export function buildDriftFromRate(rate: RateDocument, options: RateOptions, now
       && JSON.stringify(week.series) === JSON.stringify(summary.series));
     const baselineModels = rate.weeks.filter((week) => summary.medianWeeks.includes(week.week) && week.model !== null
       && JSON.stringify(week.series) === JSON.stringify(summary.series));
+    // A week with usage that has no price has no cost to share out, so every share is then one of tokens.
+    const anyUnpriced = [...currentModels, ...baselineModels].some((row) => row.unpriced);
+    const weight = (row: (typeof currentModels)[number]): number => anyUnpriced ? row.tokens.total : row.costMicroUnits ?? 0;
     const share = (rowsForShare: typeof currentModels, model: string): number => {
-      const total = rowsForShare.reduce((sum, row) => sum + (row.costMicroUnits ?? 0), 0);
-      const modelTotal = rowsForShare.filter((row) => row.model === model).reduce((sum, row) => sum + (row.costMicroUnits ?? 0), 0);
+      const total = rowsForShare.reduce((sum, row) => sum + weight(row), 0);
+      const modelTotal = rowsForShare.filter((row) => row.model === model).reduce((sum, row) => sum + weight(row), 0);
       return total === 0 ? 0 : modelTotal / total * 100;
     };
     const models = [...new Set([...currentModels, ...baselineModels].map((row) => row.model).filter((model): model is string => model !== null))];

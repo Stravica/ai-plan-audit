@@ -19,7 +19,8 @@ export function quotaObservationId(input: Omit<QuotaObservation, 'quotaObservati
 }
 
 export function makeQuotaObservation(input: Omit<QuotaObservation, 'quotaObservationId'>): QuotaObservation {
-  return { quotaObservationId: quotaObservationId(input), ...input };
+  // Every reading has the field, as every row of the table has: null where the source gives no such word.
+  return { quotaObservationId: quotaObservationId(input), ...input, severity: input.severity ?? null };
 }
 
 const object = (value: unknown): Record<string, unknown> | undefined =>

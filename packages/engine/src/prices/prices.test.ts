@@ -62,6 +62,8 @@ test('SC1: gpt-5.6-sol holds its published prices in micro-USD per million token
   assert.deepEqual(rows.sort((left, right) => String(left[0]).localeCompare(String(right[0]))), [
     ['gpt-5.6-sol fast over 272000', 20_000_000, 90_000_000, 2_000_000],
     ['gpt-5.6-sol fast to 272000', 10_000_000, 60_000_000, 1_000_000],
+    ['gpt-5.6-sol flex over 272000', 5_000_000, 22_500_000, 500_000],
+    ['gpt-5.6-sol flex to 272000', 2_500_000, 15_000_000, 250_000],
     ['gpt-5.6-sol standard over 272000', 10_000_000, 45_000_000, 1_000_000],
     ['gpt-5.6-sol standard to 272000', 5_000_000, 30_000_000, 500_000],
   ]);

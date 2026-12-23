@@ -12,14 +12,14 @@ export const WASM_STORE_MAX_BYTES = 64 * 1024 * 1024;
 
 export class WasmStoreTooLargeError extends Error {
   constructor() {
-    super('The WASM SQLite fallback cannot safely open stores larger than 64 MiB. Use the prebuilt SQLite driver or a store at most 64 MiB.');
+    super('The WASM SQLite fallback cannot safely open stores larger than 64 MiB. If AIPLANAUDIT_FORCE_WASM is set, unset it; otherwise use a machine with a prebuilt SQLite driver or a new folder with --store.');
     this.name = 'WasmStoreTooLargeError';
   }
 }
 
 export class WasmStoreWalError extends Error {
   constructor() {
-    super('The WASM SQLite fallback cannot open a store with a non-empty WAL file. Use the prebuilt SQLite driver.');
+    super('The WASM SQLite fallback cannot open a store with a non-empty WAL file. If AIPLANAUDIT_FORCE_WASM is set, unset it; otherwise use a machine with a prebuilt SQLite driver.');
     this.name = 'WasmStoreWalError';
   }
 }
@@ -52,11 +52,18 @@ const nativeDriverDependencies: NativeDriverDependencies = {
   loadNative: async () => import('better-sqlite3'),
 };
 
+// The most prepared statements a database keeps, so that SQL made on the fly cannot pile up. Past it the oldest one goes.
+const KEPT_STATEMENTS = 64;
+
 class NativeDatabase implements Database {
   readonly driver = 'better-sqlite3' as const;
   readonly wal: boolean;
   private inTransaction = false;
   private dirty = false;
+  // By SQL text, in the order they were prepared. The driver frees a statement only some time after it is let go, so a new
+  // one for every call piles up over a long scan. A use does not move a statement to the end: over a long scan that costs
+  // the heap about 90 MiB.
+  private readonly statements = new Map<string, BetterSqlite3.Statement<SqlValue[]>>();
 
   constructor(
     private readonly database: BetterSqlite3.Database,
@@ -69,9 +76,21 @@ class NativeDatabase implements Database {
       : this.database.pragma('journal_mode = WAL', { simple: true }) === 'wal';
   }
 
+  private prepared(sql: string): BetterSqlite3.Statement<SqlValue[]> {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.database.prepare<SqlValue[]>(sql);
+      if (this.statements.size >= KEPT_STATEMENTS) this.statements.delete(this.statements.keys().next().value as string);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
+
   exec(sql: string): void {
-    this.database.exec(sql);
     const command = sql.trim().toUpperCase();
+    // Any other command can change the tables that a kept statement was prepared for, also where it fails part-way.
+    if (command !== 'BEGIN' && command !== 'COMMIT' && command !== 'ROLLBACK') this.statements.clear();
+    this.database.exec(sql);
     if (command === 'BEGIN') this.inTransaction = true;
     else if (command === 'COMMIT') {
       this.inTransaction = false;
@@ -90,7 +109,7 @@ class NativeDatabase implements Database {
   }
 
   run(sql: string, params: SqlValue[] = []): { changes: number } {
-    const result = this.database.prepare(sql).run(...params);
+    const result = this.prepared(sql).run(...params);
     this.dirty = true;
     if (!this.inTransaction) {
       this.onPersist?.();
@@ -100,18 +119,20 @@ class NativeDatabase implements Database {
   }
 
   get<T extends object>(sql: string, params: SqlValue[] = []): T | undefined {
-    return this.database.prepare(sql).get(...params) as T | undefined;
+    return this.prepared(sql).get(...params) as T | undefined;
   }
 
   all<T extends object>(sql: string, params: SqlValue[] = []): T[] {
-    return this.database.prepare(sql).all(...params) as T[];
+    return this.prepared(sql).all(...params) as T[];
   }
 
+  // A statement of its own: one that is still being read cannot be used again.
   *iterate<T extends object>(sql: string, params: SqlValue[] = []): IterableIterator<T> {
     for (const row of this.database.prepare(sql).iterate(...params)) yield row as T;
   }
 
   async close(): Promise<void> {
+    this.statements.clear();
     if (this.database.open) this.database.close();
   }
 }
@@ -252,27 +273,32 @@ export async function openDatabase(options: OpenDatabaseOptions): Promise<Databa
       });
       return new NativeDatabase(database, 'prebuilt driver loaded', options.readonly, options.onPersist);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const reason = `prebuilt unavailable${code ? ` (${code})` : ''}: ${(error as Error).message}`;
-      return openWasm(options, reason);
+      return openWasm(options, notLoaded(error));
     }
   }
   if (options.readonly) await access(options.file);
   return openWasm(options, 'forced by AIPLANAUDIT_FORCE_WASM=1');
 }
 
+const notLoaded = (error: unknown): string => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return `prebuilt unavailable${code ? ` (${code})` : ''}: ${(error as Error).message}`;
+};
+
+// The driver that a store would open with. The package loads its native file only when a database is opened, so one is
+// opened in memory.
 export async function availableDriver(): Promise<{ driver: 'better-sqlite3' | 'sql.js'; reason: string; wal: boolean }> {
   if (process.env.AIPLANAUDIT_FORCE_WASM === '1') {
     await import('sql.js');
     return { driver: 'sql.js', reason: 'forced by AIPLANAUDIT_FORCE_WASM=1', wal: false };
   }
   try {
-    await import('better-sqlite3');
+    const module = await nativeDriverDependencies.loadNative();
+    new module.default(':memory:').close();
     return { driver: 'better-sqlite3', reason: 'prebuilt driver loaded', wal: true };
   } catch (error) {
     await import('sql.js');
-    const code = (error as NodeJS.ErrnoException).code;
-    return { driver: 'sql.js', reason: `prebuilt unavailable${code ? ` (${code})` : ''}`, wal: false };
+    return { driver: 'sql.js', reason: notLoaded(error), wal: false };
   }
 }
 

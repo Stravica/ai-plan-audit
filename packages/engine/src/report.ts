@@ -20,6 +20,9 @@ export interface ReportOptions {
   timeZone?: string;
 }
 
+// Usage of a model or tier without a price, which no cost counts. Reasoning stands inside output.
+export interface UnpricedUsage { model: string; tokens: number }
+
 export interface ReportRow {
   key: string;
   parentSessionId?: string | null;
@@ -33,6 +36,9 @@ export interface ReportRow {
   missCost: { currency: 'USD'; microUnits: number } | null;
   priced: boolean;
   apiEquivalent: { currency: 'USD'; microUnits: number } | null;
+  // The cost of the usage that has a price: apiEquivalent where all of it has, and null where none has.
+  pricedPart?: { currency: 'USD'; microUnits: number } | null;
+  unpriced?: UnpricedUsage[];
   cursorBilled?: { amount: string; freeRows: number };
 }
 
@@ -60,7 +66,7 @@ export interface ReportDocument {
   coverage: Coverage;
   rows: ReportRow[];
   sessionRows?: ReportRow[];
-  receiptId?: string;
+  receiptId?: string | null;
 }
 
 export const CURSOR_CACHE_WRITE_MARKER = '*';
@@ -136,6 +142,8 @@ interface RowAccumulator {
   missCostMicroUnits: number;
   apiEquivalentMicroUnits: number;
   priced: boolean;
+  anyPriced: boolean;
+  unpriced: UnpricedUsage[] | undefined;
   cursorBilledHundredths: number;
   cursorFreeRows: number;
   cursorBilledRows: number;
@@ -147,13 +155,18 @@ interface RowAccumulator {
 const emptyAccumulator = (key: string, parentSessionId?: string | null): RowAccumulator => ({
   key, ...(parentSessionId !== undefined ? { parentSessionId } : {}), inputTokens: 0, outputTokens: 0,
   cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, reasoningTokens: 0, idleGaps: 0,
-  missCostMicroUnits: 0, apiEquivalentMicroUnits: 0, priced: true,
+  missCostMicroUnits: 0, apiEquivalentMicroUnits: 0, priced: true, anyPriced: false, unpriced: undefined,
   cursorBilledHundredths: 0, cursorFreeRows: 0, cursorBilledRows: 0,
   cursorCacheWriteTokens: 0,
 });
 
+function countUnpriced(list: UnpricedUsage[], model: string, tokens: number): void {
+  const counted = list.find((item) => item.model === model);
+  if (counted) counted.tokens += tokens; else list.push({ model, tokens });
+}
+
 function addToAccumulator(target: RowAccumulator, record: StoreRecord,
-  priced: ReturnType<typeof priceRecord>, parentSessionId?: string | null): void {
+  priced: ReturnType<typeof priceRecord>, parentSessionId?: string | null, named = true): void {
   if (target.parentSessionId === undefined && parentSessionId !== undefined) target.parentSessionId = parentSessionId;
   target.inputTokens += record.inputTokens;
   target.outputTokens += record.outputTokens;
@@ -168,14 +181,32 @@ function addToAccumulator(target: RowAccumulator, record: StoreRecord,
   }
   target.previousAt = at;
   target.previousSessionId = record.sessionId;
-  const hasPricedTokens = record.inputTokens + record.outputTokens + record.cacheReadTokens
-    + record.cacheWrite5mTokens + record.cacheWrite1hTokens > 0;
-  if (!priced.priced && hasPricedTokens) target.priced = false;
+  const tokens = record.inputTokens + record.outputTokens + record.cacheReadTokens + record.cacheWrite5mTokens + record.cacheWrite1hTokens;
+  if (tokens > 0 && priced.priced) target.anyPriced = true;
+  if (tokens > 0 && !priced.priced) {
+    const model = record.model ?? 'unknown';
+    target.priced = false;
+    if (named) countUnpriced(target.unpriced ??= [], model, tokens);
+  }
   target.missCostMicroUnits += priced.missCostMicroUnits ?? 0;
   target.apiEquivalentMicroUnits += priced.microUnits ?? 0;
 }
 
+const byModel = (left: UnpricedUsage, right: UnpricedUsage): number => left.model.localeCompare(right.model);
+
+// The usage without a price of all the rows, each model once.
+export function unpricedUsage(rows: readonly ReportRow[]): UnpricedUsage[] {
+  const all: UnpricedUsage[] = [];
+  for (const row of rows) for (const { model, tokens } of row.unpriced ?? []) countUnpriced(all, model, tokens);
+  return all.sort(byModel);
+}
+
+// The line that names a model whose usage the costs leave out.
+export const unpricedLine = ({ model, tokens }: UnpricedUsage): string => 'Usage without a price, excluded from costs marked +: {model} ({tokens} tokens).'
+  .replace('{model}', () => model).replace('{tokens}', tokens.toLocaleString('en-US'));
+
 function finishAccumulator(value: RowAccumulator): ReportRow {
+  const cost = value.priced || value.anyPriced ? { currency: 'USD' as const, microUnits: value.apiEquivalentMicroUnits } : null;
   return markCursorCacheWrites({
     key: value.key,
     ...(value.parentSessionId !== undefined ? { parentSessionId: value.parentSessionId } : {}),
@@ -184,7 +215,9 @@ function finishAccumulator(value: RowAccumulator): ReportRow {
     reasoningTokens: value.reasoningTokens, idleGaps: value.idleGaps,
     missCost: value.priced ? { currency: 'USD', microUnits: value.missCostMicroUnits } : null,
     priced: value.priced,
-    apiEquivalent: value.priced ? { currency: 'USD', microUnits: value.apiEquivalentMicroUnits } : null,
+    apiEquivalent: value.priced ? cost : null,
+    pricedPart: cost,
+    unpriced: value.unpriced?.sort(byModel) ?? [],
     ...(value.cursorBilledRows > 0 ? { cursorBilled: {
       amount: `${Math.floor(value.cursorBilledHundredths / 100)}.${String(value.cursorBilledHundredths % 100).padStart(2, '0')}`,
       freeRows: value.cursorFreeRows,
@@ -353,32 +386,12 @@ function coverageHeldFrom(vendors: ReadonlySet<string>, records: StoreRecord[], 
   return result;
 }
 
-function makeRow(key: string, records: StoreRecord[], parentSessionId?: string | null): ReportRow {
-  const priced = records.map(priceRecord);
-  const allPriced = priced.every((item, index) => item.priced || ((records[index]?.inputTokens ?? 0) + (records[index]?.outputTokens ?? 0)
-    + (records[index]?.cacheReadTokens ?? 0) + (records[index]?.cacheWrite5mTokens ?? 0) + (records[index]?.cacheWrite1hTokens ?? 0) === 0));
-  const ordered = [...records].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
-  let idleGaps = 0;
-  for (let index = 1; index < ordered.length; index += 1) {
-    const previous = ordered[index - 1];
-    const current = ordered[index];
-    if (previous && current && current.sessionId === previous.sessionId && Date.parse(current.at) - Date.parse(previous.at) > 30 * 60 * 1000) idleGaps += 1;
+function accumulated(key: string, records: StoreRecord[], parentSessionId?: string | null): RowAccumulator {
+  const accumulator = emptyAccumulator(key, parentSessionId);
+  for (const record of [...records].sort((left, right) => Date.parse(left.at) - Date.parse(right.at))) {
+    addToAccumulator(accumulator, record, priceRecord(record));
   }
-  const sum = (field: keyof StoreRecord): number => records.reduce((total, record) => total + Number(record[field] ?? 0), 0);
-  return markCursorCacheWrites({
-    key,
-    ...(parentSessionId !== undefined ? { parentSessionId } : {}),
-    inputTokens: sum('inputTokens'),
-    outputTokens: sum('outputTokens'),
-    cacheReadTokens: sum('cacheReadTokens'),
-    cacheWrite5mTokens: sum('cacheWrite5mTokens'),
-    cacheWrite1hTokens: sum('cacheWrite1hTokens'),
-    reasoningTokens: sum('reasoningTokens'),
-    idleGaps,
-    missCost: allPriced ? { currency: 'USD', microUnits: priced.reduce((total, item) => total + (item.missCostMicroUnits ?? 0), 0) } : null,
-    priced: allPriced,
-    apiEquivalent: allPriced ? { currency: 'USD', microUnits: priced.reduce((total, item) => total + (item.microUnits ?? 0), 0) } : null,
-  }, records.some((record) => record.vendor === 'cursor' && record.cacheWrite5mTokens > 0));
+  return accumulator;
 }
 
 export function buildReport(store: Store, options: ReportOptions, data = readReportData(store, options)): ReportDocument {
@@ -393,32 +406,15 @@ export function buildReport(store: Store, options: ReportOptions, data = readRep
   const rowMap = new Map([...grouped.entries()].map(([key, values]) => {
     const parentRecord = options.tree ? values.find((record) => record.parentSessionId) : undefined;
     const parent = options.tree ? parentRecord?.parentSessionId ? `${parentRecord.vendor}:${parentRecord.parentSessionId}` : null : undefined;
-    return [key, makeRow(key, values, parent)] as const;
+    return [key, accumulated(key, values, parent)] as const;
   }));
   for (const event of data.cursorBilledUsage ?? []) {
     const key = keyForCursorBilled(event, options);
-    const existing = rowMap.get(key);
-    const accumulator = emptyAccumulator(key, options.tree ? null : undefined);
-    if (existing) {
-      accumulator.inputTokens = existing.inputTokens;
-      accumulator.outputTokens = existing.outputTokens;
-      accumulator.cacheReadTokens = existing.cacheReadTokens;
-      accumulator.cacheWrite5mTokens = existing.cacheWrite5mTokens;
-      accumulator.cacheWrite1hTokens = existing.cacheWrite1hTokens;
-      accumulator.reasoningTokens = existing.reasoningTokens;
-      accumulator.idleGaps = existing.idleGaps;
-      accumulator.priced = existing.priced;
-      accumulator.missCostMicroUnits = existing.missCost?.microUnits ?? 0;
-      accumulator.apiEquivalentMicroUnits = existing.apiEquivalent?.microUnits ?? 0;
-      accumulator.cursorBilledHundredths = existing.cursorBilled ? billedHundredths(existing.cursorBilled.amount) : 0;
-      accumulator.cursorFreeRows = existing.cursorBilled?.freeRows ?? 0;
-      accumulator.cursorBilledRows = existing.cursorBilled ? 1 : 0;
-      accumulator.cursorCacheWriteTokens = reportRowHasCursorCacheWrites(existing) ? 1 : 0;
-    }
+    const accumulator = rowMap.get(key) ?? emptyAccumulator(key, options.tree ? null : undefined);
     addBilledToAccumulator(accumulator, event);
-    rowMap.set(key, finishAccumulator(accumulator));
+    rowMap.set(key, accumulator);
   }
-  const rows = [...rowMap.values()].sort((left, right) => left.key.localeCompare(right.key));
+  const rows = [...rowMap.values()].sort((left, right) => left.key.localeCompare(right.key)).map(finishAccumulator);
   const unknownTypes = new Set(data.rawEventAggregates.filter((event) => isUnknownEvent(event.vendor, event.eventKind)).map((event) => event.eventKind));
   const vendors = new Set(records.map((record) => record.vendor));
   if ((data.cursorBilledUsage?.length ?? 0) > 0) vendors.add('cursor');
@@ -565,7 +561,9 @@ export function foldReportData(store: Store, options: ReportOptions): FoldedRepo
   };
 }
 
-export function foldHtmlReportData(store: Store, options: Omit<ReportOptions, 'by' | 'tree'> = {}): FoldedHtmlReportData {
+// A store has thousands of sessions, each with many models: their rows name what has no price only where they are printed,
+// or the names alone would grow the memory of an export by a fifth.
+export function foldHtmlReportData(store: Store, options: Omit<ReportOptions, 'by' | 'tree'> = {}, sessionRows = false): FoldedHtmlReportData {
   const maps = {
     day: new Map<string, RowAccumulator>(),
     week: new Map<string, RowAccumulator>(),
@@ -603,7 +601,7 @@ export function foldHtmlReportData(store: Store, options: Omit<ReportOptions, 'b
       accumulator = emptyAccumulator(key, parent);
       maps[name].set(key, accumulator);
     }
-    addToAccumulator(accumulator, record, price, parent);
+    addToAccumulator(accumulator, record, price, parent, name !== 'tree' || sessionRows);
   };
   for (const record of store.iterateRecords(query)) {
     if (record.vendor === 'cursor') {
@@ -740,7 +738,7 @@ export function coverageLine(coverage: Coverage, cursorCacheWriteMarker = false)
   const held = typeof coverage.heldFrom === 'object' ? perVendorHeld ? `; ${perVendorHeld}` : ''
     : overallHeld ? ` held from ${overallHeld} ${heldScope}` : '';
   const unknownScope = localOnly || coverage.machineIds.length === 0 ? '' : '; unknown events are from this machine only';
-  const unpriced = coverage.includesUnpriced ? '; includes unpriced models' : '';
+  const unpriced = coverage.includesUnpriced ? '; costs exclude usage without a price' : '';
   const cursor = coverage.cursorCoverage
     ? `; ${[
       ...cursorCoverageSentences(coverage.cursorCoverage, cursorHeldScope),

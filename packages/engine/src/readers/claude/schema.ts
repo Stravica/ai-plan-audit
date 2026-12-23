@@ -20,6 +20,7 @@ const knownKinds = new Set([
   'assistant', 'user', 'system', 'attachment', 'file-history-snapshot', 'queue-operation', 'mode',
   'session-owner', 'bridge-session', 'atis-latch', 'last-prompt', 'api-request-shape', 'api-request-blob',
   'api-request', 'ai-title', 'tools-used', 'pr-link', 'file-history-delta', 'cost-state', 'permission-mode',
+  'data-flow-records', 'api-request-route', 'call-started', 'derived-from', 'custom-title', 'agent-name', 'launched', 'started', 'result', 'failed',
 ]);
 
 export function isUnknownKind(kind: string): boolean {
@@ -108,7 +109,9 @@ export function recordsFromEvent(event: unknown, context: RecordContext): StoreR
     const ownId = messageId || requestId
       ? `claude:${messageId ?? ''}:${requestId ?? ''}:${index}`
       : `claude:${sessionId}:${context.sourceOffset}:${index}`;
-    const tierValue = string(iteration.service_tier) ?? string(usage.service_tier) ?? string(usage.speed) ?? 'standard';
+    // Fast mode stands in speed alone, beside a service_tier of standard.
+    const speed = string(iteration.speed) ?? string(usage.speed);
+    const tierValue = speed === 'fast' ? 'fast' : string(iteration.service_tier) ?? string(usage.service_tier) ?? speed ?? 'standard';
     const tier = ['standard', 'fast', 'priority', 'batch', 'long-context'].includes(tierValue)
       ? tierValue as StoreRecord['tier'] : 'standard';
     const totalCacheWrite = number(iteration.cache_creation_input_tokens ?? usage.cache_creation_input_tokens);

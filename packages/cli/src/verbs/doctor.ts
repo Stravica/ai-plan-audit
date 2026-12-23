@@ -12,14 +12,15 @@ import { isUnknownEvent } from '../../../engine/src/readers/unknown.js';
 import { readCaptureFailureReport, readInstallRecord } from '../../../engine/src/statusline/index.js';
 import { priceSnapshot } from '../../../engine/src/prices/index.js';
 import { RECONCILE_SEVERITIES, type ReconcileSeverity } from '../../../engine/src/reconcile/index.js';
-import { checkForUpdate, FEED_CHECK_ENABLED, type FeedCheckResult } from '../../../engine/src/update/index.js';
+import { checkForUpdate, FEED_CHECK_ENABLED, knownNewerVersion, type FeedCheckResult } from '../../../engine/src/update/index.js';
 import { packageVersion } from './version.js';
 
 export const DOCTOR_STALE_PRICE_DAYS = 30;
+const UNKNOWN_LIMIT_DAYS = 30;
 
 export type DoctorFindingKind = 'storeIntegrity' | 'wasmDriver' | 'storeLock' | 'captureFailure'
   | 'unknownEvents' | 'unparsedLines' | 'busyVendorFile' | 'stalePriceSnapshot' | 'pendingStatusline'
-  | 'invalidCaptureCounters' | 'leftoverCopies' | 'copiesFolderUnopened';
+  | 'unknownClaudeLimit' | 'fallbackSqliteDriver' | 'invalidCaptureCounters' | 'leftoverCopies' | 'copiesFolderUnopened';
 
 export interface DoctorFinding {
   kind: DoctorFindingKind;
@@ -30,17 +31,20 @@ export interface DoctorFinding {
 }
 
 interface DoctorFacts {
-  store: Pick<StoreInspection, 'exists' | 'integrityCheck' | 'integrityDetail' | 'driver'>;
+  store: Pick<StoreInspection, 'exists' | 'integrityCheck' | 'integrityDetail' | 'driver' | 'driverReason'>;
   lock: LockState;
   statusline: { captureFailures: Record<string, number>; state: 'pending' | 'committed' | null;
     operation: 'install' | 'remove' | null; captureCountersValid: boolean };
-  vendors: Array<{ vendor: string; unknownEvents: number; unparsedLines: number; busyLogs: number }>;
+  vendors: Array<{ vendor: string; unknownEvents: number; unknownByKind?: Record<string, number>; unparsedLines: number; busyLogs: number }>;
   priceSnapshot: { ageDays: number };
   leftoverCopies?: { count: number; folderError?: undefined } | { folderError: string };
+  unknownClaudeLimits?: string[];
+  newerVersion?: string | null;
 }
 
 export interface DoctorResult {
   schema: 'aiplanaudit.doctor.v1';
+  productVersion: string;
   platform: string;
   isWsl: boolean;
   nodeVersion: string;
@@ -50,7 +54,7 @@ export interface DoctorResult {
   statusline: { installed: boolean; state: 'pending' | 'committed' | null; operation: 'install' | 'remove' | null;
     chainedCommand: boolean; captureFailures: Record<string, number>; lastObservationAt: string | null };
   quotaObservations: Array<{ vendor: string; source: string; count: number }>;
-  vendors: Array<{ vendor: string; readerVersion: string | null; versions: string[]; unknownEvents: number; unparsedLines: number;
+  vendors: Array<{ vendor: string; readerVersion: string | null; versions: string[]; unknownEvents: number; unknownByKind: Record<string, number>; unparsedLines: number;
     busyLogs: number; conversationsWithoutTokens: number; joinedRecords: number; recordsSeenForJoin: number;
     joinRate: number; equalityMatches: number; failedCopies: number; ambiguousTimes: number;
     unknownExtraHeaders: number; nonBlankOptionalCells: number;
@@ -68,6 +72,9 @@ function snapshotAgeDays(retrievedAt: string, now: Date): number {
   return Math.max(0, Math.floor((today - Date.parse(`${retrievedAt}T00:00:00.000Z`)) / 86_400_000));
 }
 
+const kindCounts = (kinds: Record<string, number>): string => Object.entries(kinds).sort(([left], [right]) => left.localeCompare(right))
+  .map(([kind, count]) => `${kind}: ${count}`).join(', ');
+
 export function doctorFindings(facts: DoctorFacts): DoctorFinding[] {
   const findings: DoctorFinding[] = [];
   if (facts.store.exists && facts.store.integrityCheck === 'failed') {
@@ -75,7 +82,10 @@ export function doctorFindings(facts: DoctorFacts): DoctorFinding[] {
       detail: facts.store.integrityDetail ?? 'the read-only integrity check did not return ok' });
   }
   if (facts.store.driver === 'sql.js') {
-    findings.push({ kind: 'wasmDriver', severity: 'info', detail: 'the WASM SQLite fallback is in use without WAL' });
+    // A person who asked for the fallback gets information; a machine where the main driver did not load gets a warning.
+    findings.push(facts.store.driverReason.startsWith('forced by ')
+      ? { kind: 'wasmDriver', severity: 'info', detail: 'the WASM SQLite fallback is in use without WAL' }
+      : { kind: 'fallbackSqliteDriver', severity: 'warn', detail: 'the main SQLite driver is unavailable, so the WASM SQLite fallback is in use. It refuses stores larger than 64 MiB' });
   }
   if (facts.lock.kind !== 'none') {
     const severity: ReconcileSeverity = facts.lock.kind === 'unreadable' ? 'error'
@@ -91,15 +101,21 @@ export function doctorFindings(facts: DoctorFacts): DoctorFinding[] {
     detail: 'the statusline capture counters file has an invalid shape' });
   for (const vendor of facts.vendors) {
     if (vendor.unknownEvents > 0) findings.push({ kind: 'unknownEvents', severity: 'warn', vendor: vendor.vendor,
-      detail: 'unknown event types were retained', count: vendor.unknownEvents });
+      detail: 'unknown event kinds kept: {kinds}. Your totals may be low if these events contain usage'.replace('{kinds}', () => kindCounts(vendor.unknownByKind ?? {})), count: vendor.unknownEvents });
     if (vendor.unparsedLines > 0) findings.push({ kind: 'unparsedLines', severity: 'warn', vendor: vendor.vendor,
       detail: 'lines could not be parsed', count: vendor.unparsedLines });
     if (vendor.busyLogs > 0) findings.push({ kind: 'busyVendorFile', severity: 'warn', vendor: vendor.vendor,
       detail: 'vendor database reads were skipped while busy', count: vendor.busyLogs });
   }
+  if (facts.unknownClaudeLimits?.length) findings.push({ kind: 'unknownClaudeLimit', severity: 'info', vendor: 'claude',
+    detail: 'unrecognised limit kinds stored and shown under their own names: {kinds}'.replace('{kinds}', () => facts.unknownClaudeLimits?.join(', ') ?? '') });
   if (facts.priceSnapshot.ageDays > DOCTOR_STALE_PRICE_DAYS) {
-    findings.push({ kind: 'stalePriceSnapshot', severity: 'warn',
-      detail: `price snapshot is older than ${DOCTOR_STALE_PRICE_DAYS} days` });
+    // A warning only where there is something to do about it.
+    const days = String(facts.priceSnapshot.ageDays);
+    findings.push(facts.newerVersion
+      ? { kind: 'stalePriceSnapshot', severity: 'warn', detail: 'price snapshot is {days} days old. Update to AI Plan Audit {version} for new prices: npm install -g aiplanaudit'
+        .replace('{days}', days).replace('{version}', facts.newerVersion) }
+      : { kind: 'stalePriceSnapshot', severity: 'info', detail: 'price snapshot is {days} days old; no newer version is known'.replace('{days}', days) });
   }
   if (facts.leftoverCopies?.folderError !== undefined) findings.push({ kind: 'copiesFolderUnopened', severity: 'warn',
     detail: 'cannot open the vendor-copies sub-folder of the data folder; database copies may remain in it' });
@@ -123,22 +139,26 @@ export async function doctorResult(
 ): Promise<DoctorResult> {
   const details = getPlatformDetails();
   const locations = await detectedLocations();
-  const facts = new Map<string, { versions: Set<string>; unknownEvents: number; unparsedLines: number }>();
+  const facts = new Map<string, { versions: Set<string>; unknownEvents: number; unknownByKind: Record<string, number>; unparsedLines: number }>();
   let busyLogs = 0;
   let cursorJoin = { conversationsWithoutTokens: 0, joinedRecords: 0, recordsSeenForJoin: 0, equalityMatches: 0, failedCopies: 0 };
   let cursorDiagnostic = { versions: [] as string[], ambiguousTimes: 0 };
   let cursorImport = { unknownExtraHeaders: 0, nonBlankOptionalCells: 0, tokenMismatches: 0 };
   let lastObservationAt: string | null = null;
   const observationCounts = new Map<string, number>();
+  let unknownClaudeLimits: string[] = [];
   if (await storeExists(store)) {
     try {
       const opened = await openStore({ ...(store ? { storeOverride: store } : {}), readonly: true });
       try {
         for (const event of opened.rawEventAggregates()) {
-          const item = facts.get(event.vendor) ?? { versions: new Set<string>(), unknownEvents: 0, unparsedLines: 0 };
+          const item = facts.get(event.vendor) ?? { versions: new Set<string>(), unknownEvents: 0, unknownByKind: {}, unparsedLines: 0 };
           item.versions.add(event.vendor === 'cursor' ? safeCursorClientVersion(event.sniffedVersion) : event.sniffedVersion);
           item.unparsedLines += event.unparsedLines;
-          if (isUnknownEvent(event.vendor, event.eventKind)) item.unknownEvents += event.count;
+          if (isUnknownEvent(event.vendor, event.eventKind)) {
+            item.unknownEvents += event.count;
+            item.unknownByKind[event.eventKind] = (item.unknownByKind[event.eventKind] ?? 0) + event.count;
+          }
           facts.set(event.vendor, item);
         }
         busyLogs = Number(opened.database.get<{ value: string }>("SELECT value FROM meta WHERE key = 'codexBusyLogs'")?.value ?? 0);
@@ -163,6 +183,10 @@ export async function doctorResult(
         }
         const observations = opened.quotaObservations();
         lastObservationAt = observations.map((row) => row.observedAt).sort().at(-1) ?? null;
+        // A fetched limit of a kind this version does not know is the only one stored without a window length.
+        const recent = now.getTime() - UNKNOWN_LIMIT_DAYS * 86_400_000;
+        unknownClaudeLimits = [...new Set(observations.filter((row) => row.source === 'claudeUsage' && row.windowMinutes === null
+          && Date.parse(row.observedAt) >= recent).map((row) => row.windowLabel))].sort();
         for (const row of observations) observationCounts.set(`${row.vendor}:${row.source}`, (observationCounts.get(`${row.vendor}:${row.source}`) ?? 0) + 1);
       } finally { await opened.close(); }
     } catch (error) {
@@ -174,8 +198,10 @@ export async function doctorResult(
   const storeInspection = await inspectStore(store);
   const price = { id: priceSnapshot.snapshotId, retrievedAt: priceSnapshot.retrievedAt,
     ageDays: snapshotAgeDays(priceSnapshot.retrievedAt, now) };
+  const productVersion = await readPackageVersion();
   const result: DoctorResult = {
     schema: 'aiplanaudit.doctor.v1',
+    productVersion,
     generatedAt: now.toISOString(),
     platform: `${details.platform} ${details.release} (${details.arch})`,
     isWsl: details.isWsl,
@@ -193,7 +219,7 @@ export async function doctorResult(
       readerVersion: vendor === 'claude' ? CLAUDE_READER_VERSION
         : vendor === 'codex' ? CODEX_READER_VERSION : CURSOR_READER_VERSION,
       versions: [...new Set([...(facts.get(vendor)?.versions ?? []), ...(vendor === 'cursor' ? cursorDiagnostic.versions : [])])].sort(),
-      unknownEvents: facts.get(vendor)?.unknownEvents ?? 0,
+      unknownEvents: facts.get(vendor)?.unknownEvents ?? 0, unknownByKind: facts.get(vendor)?.unknownByKind ?? {},
       unparsedLines: facts.get(vendor)?.unparsedLines ?? 0, busyLogs: vendor === 'codex' ? busyLogs : 0,
       conversationsWithoutTokens: vendor === 'cursor' ? cursorJoin.conversationsWithoutTokens : 0,
       joinedRecords: vendor === 'cursor' ? cursorJoin.joinedRecords : 0,
@@ -209,11 +235,11 @@ export async function doctorResult(
       paths: locations.filter((row) => row.vendor === vendor).map((row) => ({ path: row.path, status: row.status ?? 'missing', verification: row.verification })),
     })),
     priceSnapshot: price,
-    feed: await feedCheck({ currentVersion: await readPackageVersion(), enabled: FEED_CHECK_ENABLED, environment: process.env }),
+    feed: await feedCheck({ currentVersion: productVersion, enabled: FEED_CHECK_ENABLED, environment: process.env }),
     leftoverCopies: inspectVendorCopies(resolveOwnFolders(store).data),
     findings: [],
   };
-  result.findings = doctorFindings({ ...result, statusline: { ...result.statusline, captureCountersValid: capture.valid } });
+  result.findings = doctorFindings({ ...result, unknownClaudeLimits, newerVersion: await knownNewerVersion(result.feed, productVersion, store), statusline: { ...result.statusline, captureCountersValid: capture.valid } });
   return result;
 }
 
@@ -242,5 +268,6 @@ export function formatDoctor(result: DoctorResult): string {
       : [`Leftover copy folders: ${result.leftoverCopies.count}; possibly from a scan still running: ${result.leftoverCopies.liveCount}; folder: ${result.leftoverCopies.folder}${result.leftoverCopies.unopenedRuns ? `; folders that could not be opened: ${result.leftoverCopies.unopenedRuns.join(', ')}` : ''}`]),
     ...result.vendors.map((vendor) => `${vendor.vendor}: reader ${vendor.readerVersion ?? 'not yet'}; ${vendor.paths.filter((item) => item.status === 'found').length} ${vendor.paths.filter((item) => item.status === 'found').length === 1 ? 'path' : 'paths'} found; versions ${vendor.versions.join(', ') || 'unknown'}; ${vendor.unknownEvents} unknown; ${vendor.unparsedLines} unparsed${vendor.busyLogs ? `; ${vendor.busyLogs} busy logs_2.sqlite` : ''}${vendor.vendor === 'cursor' ? `; join rate ${vendor.joinedRecords}/${vendor.recordsSeenForJoin}; ${vendor.equalityMatches} ${vendor.equalityMatches === 1 ? 'equality match' : 'equality matches'}; ${vendor.conversationsWithoutTokens} ${vendor.conversationsWithoutTokens === 1 ? 'conversation with no tokens' : 'conversations with no tokens'}; ${vendor.failedCopies} ${vendor.failedCopies === 1 ? 'failed copy' : 'failed copies'}; ${vendor.ambiguousTimes} ${vendor.ambiguousTimes === 1 ? 'ambiguous time' : 'ambiguous times'}; ${vendor.unknownExtraHeaders} ${vendor.unknownExtraHeaders === 1 ? 'unknown usage header' : 'unknown usage headers'}; ${vendor.nonBlankOptionalCells} ${vendor.nonBlankOptionalCells === 1 ? 'non-blank optional usage cell' : 'non-blank optional usage cells'}; ${vendor.tokenMismatches} ${vendor.tokenMismatches === 1 ? 'token mismatch' : 'token mismatches'}` : ''}`),
     `Findings: ${result.findings.map((finding) => `${finding.severity}/${finding.kind}${finding.vendor ? `/${finding.vendor}` : ''}${finding.count === undefined ? '' : `=${finding.count}`}`).join(', ') || 'none'}`,
+    ...result.findings.map((finding) => `${finding.severity}/${finding.kind}${finding.vendor ? `/${finding.vendor}` : ''}: ${finding.detail}`),
   ].join('\n');
 }

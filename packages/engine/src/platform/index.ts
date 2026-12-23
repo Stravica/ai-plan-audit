@@ -38,6 +38,9 @@ export function resolveOwnFolders(storeOverride?: string): OwnFolders {
   };
 }
 
+// The data folder of a run with neither --store nor AIPLANAUDIT_HOME, whatever this run has.
+export const defaultDataFolder = (): string => envPaths('aiplanaudit', { suffix: '' }).data;
+
 export function getPlatformDetails(): PlatformDetails {
   return {
     platform: os.platform(),

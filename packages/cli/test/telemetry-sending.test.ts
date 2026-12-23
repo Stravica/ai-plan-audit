@@ -390,7 +390,7 @@ test('T13: telemetry show builds today in UTC in every time zone', async () => {
   await withTempFolder(async (root) => {
     const sink = await startSink(202);
     try {
-      // The two zones the ruling names, and two at the ends of the offset range, so at any UTC hour some zone's
+      // Two zones either side of UTC, and two at the ends of the offset range, so at any UTC hour some zone's
       // local date differs from the UTC date.
       for (const zone of ['Asia/Tokyo', 'America/Los_Angeles', 'Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
         const home = await makeHome(root, zone.replace('/', '-'));

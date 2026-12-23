@@ -11,7 +11,7 @@ import { formatReceipt, receiptById } from './verbs/receipt.js';
 import { ImportFormatError } from '../../engine/src/import/index.js';
 import { cursorImportResult, formatCursorImport, formatImport, importResult } from './verbs/import.js';
 import { runStatuslineHook } from './verbs/statusline.js';
-import { formatQuotaCsv, formatQuotaNdjson, formatQuotaTable, quotaResult } from './verbs/quota.js';
+import { checkFetchEnvironment, fetchQuota, formatQuotaCsv, formatQuotaNdjson, formatQuotaTable, gateLine, quotaResult, receiptLine, type QuotaFetch, type QuotaOutput } from './verbs/quota.js';
 import { formatStatuslineSettings, statuslineInstallCommand, statuslineRemoveCommand } from './verbs/statusline-settings.js';
 import { formatRateCsv, formatRateNdjson, formatRateTable, rateResult } from './verbs/rate.js';
 import { driftResult, formatDriftCsv, formatDriftNdjson, formatDriftTable } from './verbs/drift.js';
@@ -23,11 +23,14 @@ import { formatTelemetry, telemetryCommand } from './verbs/telemetry.js';
 import { FEED_CHECK_ENABLED, maybeRunDailyUpdateCheck } from '../../engine/src/update/index.js';
 import { formatNewerVersionNotice, formatUpdate, updateResult } from './verbs/update.js';
 import { writeSync } from 'node:fs';
+import { constants as osConstants } from 'node:os';
 import { setVendorCopyNoticeListener, WasmStoreTooLargeError, WasmStoreWalError } from '../../engine/src/store/index.js';
-import { firstRunNoticeShown, maybeSendDailyTelemetry } from '../../engine/src/telemetry/index.js';
+import { firstRunNoticeShown, maybeSendDailyTelemetry, telemetryValueUnknown } from '../../engine/src/telemetry/index.js';
 
 const print = (value: string): void => { process.stdout.write(`${value}\n`); };
 const warn = (value: string): void => { process.stderr.write(`${value}\n`); };
+
+const telemetryValueLine = 'Unrecognised AIPLANAUDIT_TELEMETRY value: nothing is sent this run, and the saved telemetry setting is now off. Use off to keep it off; to turn it on, set AIPLANAUDIT_TELEMETRY=on, then run aiplanaudit telemetry on.';
 
 // The clean-up's notices, each said once per run (a copy left behind once per folder) on stderr and never through --quiet. Written synchronously, so a line from
 // the Ctrl-C or SIGTERM path is out before the signal ends the process.
@@ -127,6 +130,7 @@ export async function runCli(args: string[]): Promise<number> {
   if (after.command) {
     try {
       await stdoutWritten();
+      if (telemetryValueUnknown()) warn(telemetryValueLine);
       await maybeSendDailyTelemetry({ ...(after.command.store ? { storeOverride: after.command.store } : {}),
         cliVersion: await packageVersion(), noticeShownBefore: after.noticeShownBefore ?? false });
     } catch { /* Telemetry must not change command behavior. */ }
@@ -153,6 +157,7 @@ async function runCommand(args: string[], telemetry: AfterCommand): Promise<numb
     if (command.kind === 'bareVersion') { print(await packageVersion()); return 0; }
     if (command.kind === 'verbHelp' && command.verb) { print(renderVerbHelp(command.verb, command.store)); return 0; }
     if (command.kind === 'manual' && command.verb) { print(renderVerbHelp(command.verb, command.store, true)); return 0; }
+    if (command.kind === 'run' && command.fetch) checkFetchEnvironment();
     // Read before the command runs, so a first-run notice this command shows never allows a send in the same run.
     if (isOrdinaryTelemetryCommand(command)) {
       telemetry.command = command;
@@ -229,15 +234,31 @@ async function runCommand(args: string[], telemetry: AfterCommand): Promise<numb
         ...(command.model ? { model: command.model } : {}),
         ...(command.timeZone ? { timeZone: command.timeZone } : {}),
       };
-      const result = await reportResult(command.store, options, warn);
+      const result = await reportResult(command.store, options, warn, command.noReceipt);
       if (command.json) print(JSON.stringify(result));
-      else if (command.csv) { print(formatReportCsv(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
-      else if (command.ndjson) { print(formatReportNdjson(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
+      else if (command.csv) { print(formatReportCsv(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
+      else if (command.ndjson) { print(formatReportNdjson(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
       else print(formatReportTable(result, command.tree));
       return 0;
     }
     if (command.verb?.name === 'quota') {
       if (command.vendor === 'cursor') { warn('cursor: quota is not available'); return 2; }
+      let fetched: QuotaFetch | undefined;
+      if (command.fetch) {
+        const outcome = await fetchQuota(command.store, command.timeoutSeconds);
+        if (outcome.kind === 'interrupted') {
+          // The person or the system asked for an end, so neither the daily send nor the update check follows.
+          delete telemetry.command;
+          delete telemetry.dailyCommand;
+          return 128 + osConstants.signals[outcome.signal];
+        }
+        if (outcome.kind === 'failed') {
+          if (command.json) print(JSON.stringify(outcome.error));
+          warn(`aiplanaudit: ${outcome.error.message}`);
+          return outcome.exitCode;
+        }
+        fetched = outcome.fetch;
+      }
       if (!command.noScan) {
         const scan = await executeScan(command.store, command.vendor);
         if (!command.quiet) for (const line of scanLines(scan)) warn(line);
@@ -247,12 +268,23 @@ async function runCommand(args: string[], telemetry: AfterCommand): Promise<numb
         ...(command.vendor ? { vendor: command.vendor } : {}), ...(command.account ? { account: command.account } : {}),
         ...(command.machine ? { machine: command.machine } : {}), ...(command.model ? { model: command.model } : {}),
       };
-      const result = await quotaResult(command.store, options, warn);
+      const gates = {
+        ...(command.maxAge ? { maxAgeSeconds: command.maxAge.seconds, maxAgeText: command.maxAge.text } : {}),
+        ...(command.failOver === undefined ? {} : { failOver: command.failOver }),
+        ...(command.failOnSeverity ? { failOn: command.failOnSeverity } : {}),
+      };
+      const { document, verdict, claudeLimitsStored } = await quotaResult(command.store, options, warn, command.noReceipt,
+        Object.keys(gates).length > 0 ? gates : undefined);
+      // Joined here and only for printing: the receipt is stored by now, without any of it.
+      const result: QuotaOutput = { ...document, ...(verdict?.freshness ? { freshness: verdict.freshness } : {}),
+        ...(verdict ? { gate: verdict.gate } : {}), ...(fetched ? { fetch: fetched } : {}) };
       if (command.json) print(JSON.stringify(result));
-      else if (command.csv) { print(formatQuotaCsv(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
-      else if (command.ndjson) { print(formatQuotaNdjson(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
-      else print(formatQuotaTable(result));
-      return 0;
+      else if (command.csv) { print(formatQuotaCsv(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
+      else if (command.ndjson) { print(formatQuotaNdjson(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
+      else print(formatQuotaTable(result, !claudeLimitsStored && (command.vendor ?? 'claude') === 'claude'));
+      if (!verdict || verdict.gate.passed) return 0;
+      warn(gateLine(verdict, command.vendor ?? '', document.generatedAt, gates));
+      return 2;
     }
     if (command.verb?.name === 'rate' || command.verb?.name === 'drift') {
       if (command.vendor === 'cursor') { warn(`cursor: ${command.verb.name} is not available`); return 2; }
@@ -265,16 +297,16 @@ async function runCommand(args: string[], telemetry: AfterCommand): Promise<numb
         ...(command.machine ? { machine: command.machine } : {}), ...(command.model ? { model: command.model } : {}),
         ...(command.timeZone ? { timeZone: command.timeZone } : {}) };
       if (command.verb.name === 'rate') {
-        const result = await rateResult(command.store, options, warn);
+        const result = await rateResult(command.store, options, warn, command.noReceipt);
         if (command.json) print(JSON.stringify(result));
-        else if (command.csv) { print(formatRateCsv(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
-        else if (command.ndjson) { print(formatRateNdjson(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
+        else if (command.csv) { print(formatRateCsv(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
+        else if (command.ndjson) { print(formatRateNdjson(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
         else print(formatRateTable(result));
       } else {
-        const result = await driftResult(command.store, options, warn);
+        const result = await driftResult(command.store, options, warn, command.noReceipt);
         if (command.json) print(JSON.stringify(result));
-        else if (command.csv) { print(formatDriftCsv(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
-        else if (command.ndjson) { print(formatDriftNdjson(result)); warn(coverageLine(result.coverage)); warn(`receipt ${result.receiptId}`); }
+        else if (command.csv) { print(formatDriftCsv(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
+        else if (command.ndjson) { print(formatDriftNdjson(result)); warn(coverageLine(result.coverage)); warn(receiptLine(result.receiptId)); }
         else print(formatDriftTable(result));
       }
       return 0;
@@ -377,7 +409,7 @@ async function runCommand(args: string[], telemetry: AfterCommand): Promise<numb
           ...(command.vendor ? { vendor: command.vendor } : {}), ...(command.account ? { account: command.account } : {}),
           ...(command.machine ? { machine: command.machine } : {}), ...(command.model ? { model: command.model } : {}),
           ...(command.timeZone ? { timeZone: command.timeZone } : {}) };
-        id = (await reportResult(command.store, options, warn)).receiptId;
+        id = (await reportResult(command.store, options, warn)).receiptId ?? undefined;
       }
       if (!id) throw new UsageError('receipt needs an id or --for');
       const receipt = await receiptById(command.store, id);

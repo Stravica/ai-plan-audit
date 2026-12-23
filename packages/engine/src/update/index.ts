@@ -4,7 +4,9 @@ import path from 'node:path';
 import { systemClock, type Clock } from '../clock.js';
 import { resolveOwnFolders } from '../platform/index.js';
 import { recordsFromEvent, CLAUDE_READER_VERSION } from '../readers/claude/schema.js';
-import { asObject, codexRecord, CODEX_READER_VERSION } from '../readers/codex/schema.js';
+import { removeCountedTotal, totalRecordId } from '../readers/codex/read.js';
+import { CODEX_READER_VERSION } from '../readers/codex/schema.js';
+import { recordsOfStoredFile } from '../readers/codex/stored.js';
 import {
   CURSOR_READER_VERSION,
   parseCursorLine,
@@ -354,57 +356,6 @@ export function rawEventsForManifest(store: Store, adapters: AdapterManifest): R
   }));
 }
 
-interface CodexSourceContext {
-  hasPerResponse: boolean;
-  sessionId?: string;
-}
-
-function codexSourceContext(store: Store, sourceFile: string): CodexSourceContext {
-  const context: CodexSourceContext = {
-    hasPerResponse: store.database.get<{ found: number }>(`SELECT 1 AS found FROM rawEvents
-      WHERE vendor = 'codex' AND sourceFile = ? AND eventKind = 'token_usage_record' LIMIT 1`, [sourceFile]) !== undefined,
-  };
-  for (const event of store.database.iterate<{ envelope: string }>(`SELECT envelope FROM rawEvents
-    WHERE vendor = 'codex' AND sourceFile = ? AND eventKind = 'session_meta' ORDER BY sourceOffset`, [sourceFile])) {
-    try {
-      const envelope = object(JSON.parse(event.envelope) as unknown);
-      if (typeof envelope?.sessionId === 'string') context.sessionId = envelope.sessionId;
-    } catch { /* A malformed envelope cannot supply source context. */ }
-  }
-  return context;
-}
-
-function codexRecordsFromEnvelope(event: RawEvent, envelope: Record<string, unknown>, readerVersion: string,
-  machineId: string, context: CodexSourceContext | undefined): StoreRecord[] {
-  const kind = `${String(envelope.type ?? 'unknown')}${envelope.payloadType ? `/${String(envelope.payloadType)}` : ''}`;
-  const cumulativeUsage = asObject(envelope.totalUsage);
-  if (kind === 'event_msg/token_count' && (context?.hasPerResponse || !cumulativeUsage)) return [];
-  const usage = asObject(kind === 'event_msg/token_count' ? envelope.lastUsage ?? cumulativeUsage : envelope.usage);
-  const timestamp = typeof envelope.timestamp === 'string' ? envelope.timestamp : undefined;
-  const sessionId = typeof envelope.sessionId === 'string' ? envelope.sessionId : context?.sessionId;
-  if (!usage || !timestamp || !sessionId) return [];
-  const responseId = typeof envelope.responseId === 'string' ? envelope.responseId : undefined;
-  const payload = { ...(responseId ? { response_id: responseId } : {}),
-    ...(typeof envelope.model === 'string' ? { model: envelope.model } : {}), usage };
-  const source = { timestamp, type: kind === 'event_msg/token_count' ? 'event_msg' : 'token_usage_record', payload };
-  const tierValue = String(envelope.serviceTier ?? 'standard');
-  const tier = ['standard', 'fast', 'priority', 'batch', 'long-context'].includes(tierValue)
-    ? tierValue as StoreRecord['tier'] : 'standard';
-  const fallbackKey = kind === 'event_msg/token_count' ? hashValue(JSON.stringify(cumulativeUsage)) : undefined;
-  const record = codexRecord(usage, source, {
-    machineId,
-    sourceFile: event.sourceFile,
-    sourceOffset: event.sourceOffset,
-    sessionId,
-    parentSessionId: typeof envelope.parentSessionId === 'string' ? envelope.parentSessionId : null,
-    projectKey: typeof envelope.projectKey === 'string' ? envelope.projectKey : null,
-    accountId: typeof envelope.accountHash === 'string' ? envelope.accountHash : null,
-    model: typeof envelope.model === 'string' ? envelope.model : null,
-    tier,
-  }, fallbackKey);
-  return record ? [{ ...record, readerVersion }] : [];
-}
-
 export type CursorLineParser = (line: string, context: CursorLineContext) => CursorLineResult;
 
 export interface ReparseOptions {
@@ -412,7 +363,11 @@ export interface ReparseOptions {
 }
 
 function recordsFromRawEvent(event: RawEvent, readerVersion: string, machineId: string,
-  codexContext: CodexSourceContext | undefined, cursorLineParser: CursorLineParser): StoreRecord[] {
+  codexRecords: ReadonlyMap<number, StoreRecord>, cursorLineParser: CursorLineParser): StoreRecord[] {
+  if (event.vendor === 'codex') {
+    const record = codexRecords.get(event.sourceOffset);
+    return record ? [{ ...record, readerVersion }] : [];
+  }
   let envelope: unknown;
   try { envelope = JSON.parse(event.envelope) as unknown; } catch { return []; }
   const value = object(envelope);
@@ -421,7 +376,6 @@ function recordsFromRawEvent(event: RawEvent, readerVersion: string, machineId: 
     return recordsFromEvent(value, { machineId, sourceFile: event.sourceFile, sourceOffset: event.sourceOffset })
       .map((record) => ({ ...record, readerVersion }));
   }
-  if (event.vendor === 'codex') return codexRecordsFromEnvelope(event, value, readerVersion, machineId, codexContext);
   if (event.vendor !== 'cursor') return [];
   const raw = cursorRawLineFromEnvelope(value);
   if (!raw) return [];
@@ -441,21 +395,32 @@ export async function reparseRawEvents(store: Store, readerVersions: AdapterMani
   const cursorLineParser = options.cursorLineParser ?? parseCursorLine;
   const result: ReparseResult = { attempted: 0, eventsConverted: 0, recordsAdded: 0, recordsUpdated: 0, remaining: 0 };
   await store.transaction(async () => {
-    let contextSourceFile: string | undefined;
-    let context: CodexSourceContext | undefined;
+    let codexSourceFile: string | undefined;
+    let codexRecords: ReadonlyMap<number, StoreRecord> = new Map();
+    // A file that moved is stored under both names, and only one of them can hold the record of the same response. The
+    // running totals such a record counts are no rows, whichever name comes first.
+    const countedTotals = new Set<string>();
+    const addedCodex = new Set<string>();
     for (const event of eligibleRawEvents(store, eligible)) {
       result.attempted += 1;
       const readerVersion = targetVersion(event.vendor, readerVersions) as string;
-      if (event.vendor === 'codex' && event.sourceFile !== contextSourceFile) {
-        contextSourceFile = event.sourceFile;
-        context = codexSourceContext(store, event.sourceFile);
+      if (event.vendor === 'codex' && event.sourceFile !== codexSourceFile) {
+        // A Codex line's record depends on the lines before it, so the file's stored lines are read as a scan reads the file.
+        codexSourceFile = event.sourceFile;
+        const stored = recordsOfStoredFile(store, event.sourceFile);
+        codexRecords = stored.records;
+        if (stored.counted) {
+          countedTotals.add(totalRecordId(stored.counted.total));
+          const gone = removeCountedTotal(store, event.sourceFile, stored.counted.total, stored.counted.usage);
+          if (gone !== undefined && addedCodex.delete(gone)) { result.recordsAdded -= 1; result.eventsConverted -= 1; }
+        }
       }
       const records = recordsFromRawEvent(event, readerVersion, store.machineId,
-        event.vendor === 'codex' ? context : undefined, cursorLineParser);
+        codexRecords, cursorLineParser).filter((record) => !countedTotals.has(record.id));
       if (records.length === 0) continue;
       for (const record of records) {
         const outcome = store.upsertRecord(record);
-        if (outcome === 'added') result.recordsAdded += 1;
+        if (outcome === 'added') { result.recordsAdded += 1; if (event.vendor === 'codex') addedCodex.add(record.id); }
         if (outcome === 'updated') result.recordsUpdated += 1;
       }
       result.eventsConverted += 1;
@@ -514,6 +479,12 @@ async function readUpdateState(storeOverride?: string): Promise<UpdateCheckState
   if (!value || value.schema !== 'aiplanaudit.update-check-state.v1' || typeof value.checkedAt !== 'string'
     || Number.isNaN(Date.parse(value.checkedAt)) || !(value.version === null || typeof value.version === 'string')) return undefined;
   return { schema: 'aiplanaudit.update-check-state.v1', checkedAt: value.checkedAt, version: value.version as string | null };
+}
+
+// The newer version named by the newest answer there is: this run's, or without one the stored answer of an earlier check.
+export async function knownNewerVersion(check: FeedCheckResult, currentVersion: string, storeOverride?: string): Promise<string | null> {
+  const known = check.feed ? check.feed.version : (await readUpdateState(storeOverride).catch(() => undefined))?.version ?? null;
+  try { return known !== null && compareSemver(known, currentVersion) > 0 ? known : null; } catch { return null; }
 }
 
 async function writeUpdateState(storeOverride: string | undefined, state: UpdateCheckState): Promise<void> {

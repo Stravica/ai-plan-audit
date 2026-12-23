@@ -233,7 +233,7 @@ test('root help lists every current verb and writes nothing', async () => {
     for (const variable of ['AIPLANAUDIT_FORCE_WASM=1', 'CODEX_HOME']) assert.match(result.stdout, new RegExp(variable));
     assert.match(result.stdout, /AIPLANAUDIT_TELEMETRY=off +saves telemetry as off when you run any command except statusline\n/);
     assert.match(result.stdout, /DO_NOT_TRACK=1 +stops update checks; saves telemetry as off when you run any command except statusline\n/);
-    assert.ok(result.stdout.includes("  AIPLANAUDIT_TEST_COPY_FAILURE=ENOSPC  make a copy fail as if the disk were full, for tests\n"), result.stdout);
+    assert.equal(result.stdout.includes('AIPLANAUDIT_TEST_COPY_FAILURE'), false, 'the root help shows a switch made for tests');
     await assert.rejects(access(home));
   });
 });
@@ -292,7 +292,7 @@ test('sources is read-only and lists the opt-in price cross-check endpoints', as
     assert.equal(result.status, 0);
     const document = JSON.parse(result.stdout) as { schema: string; networkSummary: string; networkEndpoints: string[]; neverRead: string[] };
     assert.equal(document.schema, 'aiplanaudit.sources.v1');
-    assert.equal(document.networkSummary, "prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them");
+    assert.equal(document.networkSummary, "quota --fetch starts Claude Code, which makes its own request to Anthropic. prices --check makes a network request. Telemetry sends one snapshot for each UTC day (today and any kept days) in at most one send run per UTC day, after ordinary command output. The daily update check makes one plain request for the release file after ordinary command output, at most once every 24 hours. Unless you turn checks off, version --check, doctor and update each request the file whenever you run them");
     assert.ok((document as unknown as { namedFiles: string[] }).namedFiles.includes('update-check.json records the check time and any newer version on your machine only, unless checks are off'));
     assert.deepEqual(document.networkEndpoints, [
       'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json',
@@ -311,7 +311,7 @@ test('report lists an unpriced model in table and JSON', async () => {
     const table = run(['report', '--by', 'model', '--no-scan'], home, claudeHome);
     assert.equal(table.status, 0);
     assert.match(table.stdout, /claude-unknown-synthetic.*-\s+-/);
-    assert.match(table.stdout, /includes unpriced models/);
+    assert.match(table.stdout, /; costs exclude usage without a price/);
     const json = run(['report', '--by', 'model', '--json', '--no-scan'], home, claudeHome);
     const document = JSON.parse(json.stdout) as { schema: string; rows: Array<{ key: string; priced: boolean }> };
     assert.equal(document.schema, 'aiplanaudit.report.v1');
@@ -447,9 +447,9 @@ test('doctor and version report the migrated store without writing when absent',
     assert.equal(run(['scan'], home, claudeHome).status, 0);
     const doctor = JSON.parse(run(['doctor', '--json'], home, claudeHome).stdout) as { store: { driver: string; schemaVersion: number } };
     assert.equal(doctor.store.driver, 'better-sqlite3');
-    assert.equal(doctor.store.schemaVersion, 6);
+    assert.equal(doctor.store.schemaVersion, 7);
     const version = JSON.parse(run(['version', '--json'], home, claudeHome).stdout) as { storeSchema: number };
-    assert.equal(version.storeSchema, 6);
+    assert.equal(version.storeSchema, 7);
   });
 });
 
@@ -480,7 +480,7 @@ test('every read path migrates a schema 2 store before opening it read-only', as
       const result = run(args, store, claudeHome, codexHome);
       assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
       const opened = await openStore({ storeOverride: store, readonly: true });
-      assert.equal(opened.schemaVersion, 6, args.join(' '));
+      assert.equal(opened.schemaVersion, 7, args.join(' '));
       await opened.close();
     }
   });
@@ -520,12 +520,12 @@ test('a newer store is refused before report or statusline can write', async () 
     const codexHome = path.join(root, 'codex');
     await Promise.all([mkdir(claudeHome), mkdir(codexHome)]);
     const store = await openStore({ storeOverride: storeFolder });
-    store.database.run("UPDATE meta SET value = '7' WHERE key = 'schemaVersion'");
+    store.database.run("UPDATE meta SET value = '8' WHERE key = 'schemaVersion'");
     await store.close();
     const report = run(['report', '--by', 'day', '--no-scan'], storeFolder, claudeHome, codexHome);
     assert.equal(report.status, 3);
     assert.equal(report.stdout, '');
-    assert.match(report.stderr, /^aiplanaudit: store schema 7 is newer than binary schema 6\n$/);
+    assert.match(report.stderr, /^aiplanaudit: store schema 8 is newer than binary schema 7\n$/);
     const database = await (await import('../../engine/src/store/database.js')).openDatabase({
       file: path.join(storeFolder, 'store.db'), readonly: true,
     });

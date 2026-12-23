@@ -20,7 +20,7 @@ export interface RatePair {
   second: { observedAt: string; usedPercent: number; resetsAt: string | null };
   percentDelta: number;
   usable: boolean;
-  reason: 'usable' | 'reset' | 'noRise';
+  reason: 'usable' | 'reset' | 'noRise' | 'noReset';
   tokens: TokenTotals;
   subagentTokens: number;
   cost: { currency: 'USD'; microUnits: number } | null;
@@ -30,6 +30,8 @@ export interface RatePair {
 
 export interface WeeklyRate {
   series: RatePair['series']; week: string; model: string | null; usablePairs: number; resetPairs: number; noRisePairs: number;
+  // Pairs in which a reading has no reset time; left out when there is none.
+  noResetPairs?: number;
   percentDelta: number; tokens: TokenTotals; tokensPerPercent: TokenTotals | null;
   costMicroUnits: number | null; apiEquivalentPerPercent: { currency: 'USD'; microUnits: number } | null;
   unpriced: boolean; subagentShare: number | null;
@@ -42,7 +44,7 @@ export interface RateSummary {
 }
 
 export interface RateDocument {
-  schema: 'aiplanaudit.rate.v1'; generatedAt: string; coverage: Coverage & { pairingNote: string }; receiptId: string;
+  schema: 'aiplanaudit.rate.v1'; generatedAt: string; coverage: Coverage & { pairingNote: string }; receiptId: string | null;
   currentWeek: string; pairs: RatePair[]; weeks: WeeklyRate[]; summaries: RateSummary[];
 }
 
@@ -89,8 +91,17 @@ const median = (values: number[]): number => {
   return sorted.length % 2 ? sorted[middle] ?? 0 : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 };
 
+// Readings pair within one source: two sources that round differently would make a rise that never was.
 const observationSeries = (row: QuotaObservation): string =>
-  [row.vendor, row.machineId, row.accountId ?? '', row.windowMinutes ?? '', row.scope].join('\n');
+  [row.vendor, row.machineId, row.accountId ?? '', row.windowMinutes ?? '', row.windowLabel, row.scope, row.source].join('\n');
+
+// Spend and windows of unknown length have no rate. A fetched limit narrower than all models is left out: there is no
+// sure way to tell which model ids its name covers.
+const hasRate = (row: QuotaObservation, fetchedReadings: boolean): boolean => row.windowLabel !== 'spend' && row.windowMinutes !== null
+  && (row.source !== 'claudeUsage' || (fetchedReadings && row.scope === ALL_MODELS_SCOPE));
+
+const seriesOf = (row: QuotaObservation): RatePair['series'] => ({ vendor: row.vendor, machineId: row.machineId, accountId: row.accountId,
+  windowLabel: row.windowLabel, windowMinutes: row.windowMinutes ?? 0, scope: row.scope });
 
 const recordSeries = (row: StoreRecord | QuotaObservation): string => row.vendor === 'codex'
   ? [row.vendor, 'account', row.accountId ?? ''].join('\n')
@@ -98,12 +109,15 @@ const recordSeries = (row: StoreRecord | QuotaObservation): string => row.vendor
 
 const scopedRecordSeries = (base: string, scope: string): string => `${base}\n${scope}`;
 
+// A vendor can give one reset with other milliseconds in each reading.
+const sameReset = (first: string, second: string): boolean =>
+  first === second || Math.abs(Date.parse(first) - Date.parse(second)) < 60_000;
+
 function makePair(first: QuotaObservation, second: QuotaObservation, timeZone?: string): RatePair {
-  const reset = first.resetsAt !== second.resetsAt;
   const percentDelta = second.usedPercent - first.usedPercent;
-  const reason = reset ? 'reset' : percentDelta > 0 ? 'usable' : 'noRise';
-  return { series: { vendor: second.vendor, machineId: second.machineId, accountId: second.accountId,
-    windowLabel: second.windowLabel, windowMinutes: second.windowMinutes ?? 0, scope: second.scope },
+  const reason = first.resetsAt === null || second.resetsAt === null ? 'noReset'
+    : !sameReset(first.resetsAt, second.resetsAt) ? 'reset' : percentDelta > 0 ? 'usable' : 'noRise';
+  return { series: seriesOf(second),
     week: isoWeek(second.observedAt, timeZone), first: { observedAt: first.observedAt, usedPercent: first.usedPercent, resetsAt: first.resetsAt },
     second: { observedAt: second.observedAt, usedPercent: second.usedPercent, resetsAt: second.resetsAt },
     percentDelta, usable: reason === 'usable', reason, tokens: zeroTokens(), subagentTokens: 0,
@@ -128,14 +142,18 @@ function addRecordToPair(pair: RatePair, record: StoreRecord, models: Set<string
 const divideTokens = (tokens: TokenTotals, divisor: number): TokenTotals => Object.fromEntries(
   Object.entries(tokens).map(([key, value]) => [key, value / divisor])) as unknown as TokenTotals;
 
+type Source = QuotaObservation['source'];
+
 interface WeeklyAccumulator {
   series: RatePair['series'];
+  source: Source;
   seriesRank: number;
   week: string;
   model: string | null;
   usablePairs: number;
   resetPairs: number;
   noRisePairs: number;
+  noResetPairs: number;
   percentDelta: number;
   tokens: TokenTotals;
   costMicroUnits: number;
@@ -143,18 +161,19 @@ interface WeeklyAccumulator {
   subagentTokens: number;
 }
 
-function addPairToWeeks(groups: Map<string, WeeklyAccumulator>, pair: RatePair, seriesRank: number): void {
+function addPairToWeeks(groups: Map<string, WeeklyAccumulator>, pair: RatePair, source: Source, seriesRank: number): void {
   const models: Array<string | null> = [null, ...(pair.models.length === 1 ? pair.models : [])];
   for (const model of models) {
-    const key = `${JSON.stringify(pair.series)}\n${pair.week}\n${model ?? ''}`;
+    const key = `${JSON.stringify(pair.series)}\n${source}\n${pair.week}\n${model ?? ''}`;
     let group = groups.get(key);
     if (!group) {
-      group = { series: pair.series, seriesRank, week: pair.week, model, usablePairs: 0, resetPairs: 0, noRisePairs: 0,
+      group = { series: pair.series, source, seriesRank, week: pair.week, model, usablePairs: 0, resetPairs: 0, noRisePairs: 0, noResetPairs: 0,
         percentDelta: 0, tokens: zeroTokens(), costMicroUnits: 0, unpriced: false, subagentTokens: 0 };
       groups.set(key, group);
     }
     if (pair.reason === 'reset') group.resetPairs += 1;
     if (pair.reason === 'noRise') group.noRisePairs += 1;
+    if (pair.reason === 'noReset') group.noResetPairs += 1;
     if (!pair.usable) continue;
     group.usablePairs += 1;
     group.percentDelta += pair.percentDelta;
@@ -165,12 +184,47 @@ function addPairToWeeks(groups: Map<string, WeeklyAccumulator>, pair: RatePair, 
   }
 }
 
-function finishWeeklyRows(groups: Map<string, WeeklyAccumulator>): WeeklyRate[] {
-  return [...groups.values()].sort((left, right) => left.week.localeCompare(right.week)
+const weekKey = (series: RatePair['series'], week: string): string => `${JSON.stringify(series)}\n${week}`;
+
+// The source each week of each series uses: the one with the larger rise, the status line on a tie. It is chosen on the
+// rise over all models, and the rows of single models follow it.
+export function chooseSources(rises: Iterable<{ series: RatePair['series']; week: string; source: Source; percentDelta: number }>): Map<string, Source> {
+  const chosen = new Map<string, { source: Source; percentDelta: number }>();
+  for (const { series, week, source, percentDelta } of rises) {
+    const key = weekKey(series, week);
+    const held = chosen.get(key);
+    // Two sums of the same tenths can differ in their last bits, which is a tie.
+    const tie = held !== undefined && Math.abs(percentDelta - held.percentDelta) < 1e-9;
+    if (!held || (tie ? source === 'statusline' : percentDelta > held.percentDelta)) chosen.set(key, { source, percentDelta });
+  }
+  return new Map([...chosen].map(([key, { source }]) => [key, source]));
+}
+
+const sourcesOf = (groups: Map<string, WeeklyAccumulator>): Map<string, Source> =>
+  chooseSources([...groups.values()].filter((group) => group.model === null));
+
+// The first day held of the readings used. A source that no week uses counts only where its series has no week at all.
+function firstDayHeld(firsts: Iterable<{ series: RatePair['series']; source: Source; observedAt: string }>, chosen: Map<string, Source>): string | null {
+  const used = new Map<string, Set<Source>>();
+  for (const [key, source] of chosen) {
+    const series = key.slice(0, key.lastIndexOf('\n'));
+    used.set(series, (used.get(series) ?? new Set()).add(source));
+  }
+  let first: string | undefined;
+  for (const { series, source, observedAt } of firsts) {
+    if (used.get(JSON.stringify(series))?.has(source) === false) continue;
+    if (first === undefined || observedAt < first) first = observedAt;
+  }
+  return first?.slice(0, 10) ?? null;
+}
+
+function finishWeeklyRows(groups: Map<string, WeeklyAccumulator>, chosen: Map<string, Source>): WeeklyRate[] {
+  return [...groups.values()].filter((group) => chosen.get(weekKey(group.series, group.week)) === group.source).sort((left, right) => left.week.localeCompare(right.week)
     || (left.model ?? '').localeCompare(right.model ?? '') || left.seriesRank - right.seriesRank).map((group) => {
     const costMicroUnits = group.unpriced ? null : group.costMicroUnits;
     return { series: group.series, week: group.week, model: group.model, usablePairs: group.usablePairs,
-      resetPairs: group.resetPairs, noRisePairs: group.noRisePairs, percentDelta: group.percentDelta, tokens: group.tokens,
+      resetPairs: group.resetPairs, noRisePairs: group.noRisePairs,
+      ...(group.noResetPairs > 0 ? { noResetPairs: group.noResetPairs } : {}), percentDelta: group.percentDelta, tokens: group.tokens,
       tokensPerPercent: group.percentDelta > 0 ? divideTokens(group.tokens, group.percentDelta) : null,
       costMicroUnits, apiEquivalentPerPercent: group.percentDelta > 0 && costMicroUnits !== null
         ? { currency: 'USD' as const, microUnits: Math.round(costMicroUnits / group.percentDelta) } : null,
@@ -178,19 +232,21 @@ function finishWeeklyRows(groups: Map<string, WeeklyAccumulator>): WeeklyRate[] 
   });
 }
 
-function weeklyRows(pairs: RatePair[]): WeeklyRate[] {
+interface SourcedPair { pair: RatePair; source: Source }
+
+function weeklyGroups(pairs: SourcedPair[]): Map<string, WeeklyAccumulator> {
   const groups = new Map<string, WeeklyAccumulator>();
   const seriesRanks = new Map<string, number>();
-  for (const pair of pairs) {
+  for (const { pair, source } of pairs) {
     const key = JSON.stringify(pair.series);
     let rank = seriesRanks.get(key);
     if (rank === undefined) {
       rank = seriesRanks.size;
       seriesRanks.set(key, rank);
     }
-    addPairToWeeks(groups, pair, rank);
+    addPairToWeeks(groups, pair, source, rank);
   }
-  return finishWeeklyRows(groups);
+  return groups;
 }
 
 function summaries(weeks: WeeklyRate[], currentWeek: string): RateSummary[] {
@@ -215,7 +271,7 @@ function summaries(weeks: WeeklyRate[], currentWeek: string): RateSummary[] {
 }
 
 function compactWeeklyRows(store: Store, options: RateOptions, since: number, until: number,
-  timeZone?: string): { weeks: WeeklyRate[]; vendors: string[]; machineIds: string[]; heldFrom: string | null } {
+  timeZone: string | undefined, fetchedReadings: boolean): { weeks: WeeklyRate[]; vendors: string[]; machineIds: string[]; heldFrom: string | null } {
   const weeks = new Map<string, WeeklyAccumulator>();
   interface ActivePair {
     first: QuotaObservation;
@@ -227,13 +283,14 @@ function compactWeeklyRows(store: Store, options: RateOptions, since: number, un
     models: Set<string>;
   }
   const activeBySeries = new Map<string, ActivePair>();
+  const seriesRanks = new Map<string, number>();
+  const firsts: Array<{ series: RatePair['series']; source: Source; observedAt: string }> = [];
   const routes = new Map<string, ActivePair[]>();
   const vendors = new Set<string>();
   const machineIds = new Set<string>();
-  let heldFrom: string | null = null;
   const observations = (function* (): IterableIterator<QuotaObservation> {
     for (const row of store.iterateQuotaObservations()) {
-      if (row.windowLabel === 'spend' || row.windowMinutes === null || Date.parse(row.observedAt) > until
+      if (!hasRate(row, fetchedReadings) || Date.parse(row.observedAt) > until
         || (options.vendor && row.vendor !== options.vendor) || (options.account && row.accountId !== options.account)
         || (options.machine && row.machineId !== options.machine)) continue;
       yield row;
@@ -260,9 +317,14 @@ function compactWeeklyRows(store: Store, options: RateOptions, since: number, un
     else active.costMicroUnits += priced.microUnits ?? 0;
     active.models.add(record.model ?? 'unknown');
   };
-  const startPair = (observation: QuotaObservation): ActivePair => ({ first: observation, seriesRank: activeBySeries.size,
-    tokens: zeroTokens(),
-    subagentTokens: 0, costMicroUnits: 0, unpriced: false, models: new Set<string>() });
+  // The sources of one series share its rank, so the order of the rows does not depend on which of them a week uses.
+  const startPair = (observation: QuotaObservation): ActivePair => {
+    const series = seriesOf(observation);
+    firsts.push({ series, source: observation.source, observedAt: observation.observedAt });
+    const seriesRank = seriesRanks.get(JSON.stringify(series)) ?? seriesRanks.size;
+    seriesRanks.set(JSON.stringify(series), seriesRank);
+    return { first: observation, seriesRank, tokens: zeroTokens(), subagentTokens: 0, costMicroUnits: 0, unpriced: false, models: new Set<string>() };
+  };
   let observationResult: IteratorResult<QuotaObservation> = firstResult;
   while (!observationResult.done) {
     const observation = observationResult.value;
@@ -277,7 +339,6 @@ function compactWeeklyRows(store: Store, options: RateOptions, since: number, un
     }
     vendors.add(observation.vendor);
     machineIds.add(observation.machineId);
-    heldFrom ??= observation.observedAt.slice(0, 10);
     const key = observationSeries(observation);
     const active = activeBySeries.get(key);
     if (active) {
@@ -290,7 +351,7 @@ function compactWeeklyRows(store: Store, options: RateOptions, since: number, un
           pair.unpriced = active.unpriced;
           pair.models = [...active.models].sort();
         }
-        addPairToWeeks(weeks, pair, active.seriesRank);
+        addPairToWeeks(weeks, pair, observation.source, active.seriesRank);
       }
       active.first = observation;
       active.tokens = zeroTokens();
@@ -309,23 +370,27 @@ function compactWeeklyRows(store: Store, options: RateOptions, since: number, un
     observationResult = observations.next();
   }
   records.return?.();
-  return { weeks: finishWeeklyRows(weeks), vendors: [...vendors].sort(), machineIds: [...machineIds].sort(), heldFrom };
+  const chosen = sourcesOf(weeks);
+  return { weeks: finishWeeklyRows(weeks, chosen), vendors: [...vendors].sort(), machineIds: [...machineIds].sort(),
+    heldFrom: firstDayHeld(firsts, chosen) };
 }
 
-export function buildRate(store: Store, options: RateOptions, now = new Date(), retainPairs = true): RateDocument {
+// fetchedReadings false leaves out every reading of `quota --fetch`, as the daily snapshot does.
+export function buildRate(store: Store, options: RateOptions, now = new Date(), retainPairs = true, fetchedReadings = true): RateDocument {
   const capturedNow = now.getTime();
   const since = boundary(options.since, false, capturedNow);
   const until = options.until ? boundary(options.until, true, capturedNow) : capturedNow;
   const currentWeek = isoWeek(new Date(until).toISOString(), options.timeZone);
-  const pairs: RatePair[] = [];
+  let pairs: RatePair[] = [];
   let weeks: WeeklyRate[];
   let vendors: string[];
   let machineIds: string[];
   let heldFrom: string | null;
   if (retainPairs) {
-    const observations = store.quotaObservations().filter((row) => row.windowLabel !== 'spend' && row.windowMinutes !== null
+    const observations = store.quotaObservations().filter((row) => hasRate(row, fetchedReadings)
       && Date.parse(row.observedAt) <= until && (!options.vendor || row.vendor === options.vendor)
       && (!options.account || row.accountId === options.account) && (!options.machine || row.machineId === options.machine));
+    const sourced: SourcedPair[] = [];
     const grouped = new Map<string, QuotaObservation[]>();
     for (const observation of observations) {
       const key = observationSeries(observation); const rows = grouped.get(key) ?? [];
@@ -347,7 +412,7 @@ export function buildRate(store: Store, options: RateOptions, now = new Date(), 
           const pair = makePair(first, second, options.timeZone);
           const item = { firstAt, secondAt, pair, models: new Set<string>() };
           routePairs.push(item);
-          pairs.push(pair);
+          sourced.push({ pair, source: second.source });
         }
       }
       const first = rows[0];
@@ -384,12 +449,16 @@ export function buildRate(store: Store, options: RateOptions, now = new Date(), 
         for (const item of route.pairs) item.pair.models = [...item.models].sort();
       }
     }
-    weeks = weeklyRows(pairs);
+    const groups = weeklyGroups(sourced);
+    const chosen = sourcesOf(groups);
+    weeks = finishWeeklyRows(groups, chosen);
+    pairs = sourced.filter(({ pair, source }) => chosen.get(weekKey(pair.series, pair.week)) === source).map(({ pair }) => pair);
     vendors = [...new Set(observations.map((row) => row.vendor))].sort();
     machineIds = [...new Set(observations.map((row) => row.machineId))].sort();
-    heldFrom = observations.map((row) => row.observedAt).sort()[0]?.slice(0, 10) ?? null;
+    heldFrom = firstDayHeld([...grouped.values()].flatMap(([first]) => first
+      ? [{ series: seriesOf(first), source: first.source, observedAt: first.observedAt }] : []), chosen);
   } else {
-    const compact = compactWeeklyRows(store, options, since, until, options.timeZone);
+    const compact = compactWeeklyRows(store, options, since, until, options.timeZone, fetchedReadings);
     weeks = compact.weeks;
     vendors = compact.vendors;
     machineIds = compact.machineIds;
@@ -397,7 +466,7 @@ export function buildRate(store: Store, options: RateOptions, now = new Date(), 
   }
   weeks = weeks.filter((row) => !options.model || row.model === options.model);
   const resultSummaries = summaries(weeks, currentWeek);
-  const receiptId = `r-${hashValue(JSON.stringify({ options, pairs })).slice(0, 24)}`;
+  const receiptId = `r-${hashValue(JSON.stringify({ options, pairs, summaries: resultSummaries })).slice(0, 24)}`;
   const unknownEventTypes = new Set(store.rawEventAggregates()
     .filter((event) => isUnknownEvent(event.vendor, event.eventKind)).map((event) => event.eventKind)).size;
   return { schema: 'aiplanaudit.rate.v1', generatedAt: now.toISOString(), currentWeek, pairs, weeks, summaries: resultSummaries,

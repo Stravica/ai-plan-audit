@@ -68,7 +68,7 @@ test('install matrix covers every ruled platform and Node version', async () => 
   const nodeBlock = /\n\s+node:\n((?:\s+- '[^']+'\n)+)/.exec(workflow)?.[1] ?? '';
   const nodeVersions = [...nodeBlock.matchAll(/- '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(platforms, ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest', 'macos-15-intel', 'windows-latest']);
-  assert.deepEqual(nodeVersions, ['22.15.0', '22', '24']);
+  assert.deepEqual(nodeVersions, ['22.15.0', '24', '26']);
   assert.equal(platforms.length * nodeVersions.length, 15);
   assert.doesNotMatch(workflow, /^\s+(?:include|exclude):/m);
 

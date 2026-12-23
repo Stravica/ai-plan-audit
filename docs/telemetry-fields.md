@@ -13,7 +13,7 @@ The top-level payload allow-list is defined by `telemetryFields` in `packages/en
 | `osFamily` | The operating system family |
 | `vendorsPresent` | Sorted vendor names represented in the store |
 | `models` | Token and API-equivalent USD ranges for each vendor and model. Model names are kept if listed in the shipped price snapshot or matching `[a-z0-9.-]{1,64}`. Other names use `other`. Missing models use `unknown`. USD is `null` if any row is unpriced. |
-| `quotaExchangeRateBuckets` | A tokens-per-percent range for each reported quota series and model |
+| `quotaExchangeRateBuckets` | A tokens-per-percent range for each reported quota series and model, excluding readings from `quota --fetch` |
 | `daysHistoryHeld` | The exact span of UTC calendar days held in the store, including the first and last days |
 
 `models` rows contain only `vendor`, `model`, `tokenBucket` and `apiUsdBucket`. An unpriced model has a null API-equivalent USD bucket. The readers do not store a plan name, so this version never adds one to a payload.
@@ -21,6 +21,8 @@ The top-level payload allow-list is defined by `telemetryFields` in `packages/en
 `quotaExchangeRateBuckets` rows contain only `vendor`, `windowLabel`, `model` and `tokensPerPercentBucket`.
 
 The queue keeps `calendarDay` beside each payload to enforce the limit of one snapshot per UTC calendar day. The queue contains no clock time. With telemetry on, sending runs at most once per UTC day and posts one queued snapshot for each UTC day: today's and any kept ones, oldest first.
+
+Telemetry has no new fields. Token ranges count input, output, cache reads and cache writes. Reasoning tokens now count once within output instead of twice, so some token ranges are lower. Codex cache write prices make some cost ranges appear. Quota ranges still require a percentage rise between paired quota readings. Both readings must now have reset times less than 60 seconds apart, changing some quota ranges.
 
 Token totals and quota exchange rates use these buckets:
 

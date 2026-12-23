@@ -4,6 +4,7 @@ import type { Store } from '../../store/index.js';
 import { compareReaderVersions, hashValue } from '../../store/index.js';
 import { FileReadError, forEachLine, READ_CHUNK_BYTES } from '../lines.js';
 import { claudeLocationTable, currentPlatformInput } from './detect.js';
+import { mendFastRows } from './repair.js';
 import { CLAUDE_READER_VERSION, eventKind, isUnknownKind, projectEnvelope, recordsFromEvent, sniffVersion } from './schema.js';
 
 export interface ScanSummary {
@@ -20,11 +21,15 @@ export interface ScanSummary {
   versions: string[];
 }
 
-async function jsonlFiles(folder: string): Promise<string[]> {
+// Folders of working files that Claude Code keeps directly in a session's own folder: no transcript stands in them.
+const WORKING_FOLDERS = new Set(['scratchpad', 'tool-results']);
+const SESSION_FOLDER_DEPTH = 2;
+
+async function jsonlFiles(folder: string, depth = 0): Promise<string[]> {
   const entries = await readdir(folder, { withFileTypes: true });
   const nested = await Promise.all(entries.map(async (entry) => {
     const target = path.join(folder, entry.name);
-    if (entry.isDirectory()) return jsonlFiles(target);
+    if (entry.isDirectory()) return depth === SESSION_FOLDER_DEPTH && WORKING_FOLDERS.has(entry.name) ? [] : jsonlFiles(target, depth + 1);
     return entry.isFile() && entry.name.endsWith('.jsonl') ? [target] : [];
   }));
   return nested.flat();
@@ -37,7 +42,8 @@ export async function scanClaude(store: Store, env: NodeJS.ProcessEnv = process.
   };
   const versions = new Set<string>();
   const preexisting = existingRecordIds ?? new Set(store.records().map((record) => record.id));
-  const updatedIds = new Set<string>();
+  const updatedIds = new Set<string>(mendFastRows(store));
+  summary.recordsUpdated = updatedIds.size;
   const roots = [...new Set(claudeLocationTable(currentPlatformInput(env))
     .filter((row) => row.readByThisVersion)
     .map((row) => row.path))];

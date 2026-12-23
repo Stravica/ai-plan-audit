@@ -1,8 +1,15 @@
 import type { Database } from './database.js';
 
-export const LATEST_SCHEMA_VERSION = 6;
+export const LATEST_SCHEMA_VERSION = 7;
 
-const migrations = [
+interface Migration {
+  version: number;
+  sql: string;
+  // Work that depends on what the table already holds, run after the statements and in the same transaction.
+  then?: (database: Database) => void;
+}
+
+const migrations: Migration[] = [
   {
     version: 1,
     sql: `
@@ -129,7 +136,12 @@ const migrations = [
         sourceFile TEXT NOT NULL,
         sourceOffset INTEGER NOT NULL
       );
-      INSERT INTO recordsWithNullableSession SELECT * FROM records;
+      INSERT INTO recordsWithNullableSession
+        (id, vendor, machineId, accountId, sessionId, parentSessionId, projectKey, model, tier, inputTokens, outputTokens,
+          cacheReadTokens, cacheWrite5mTokens, cacheWrite1hTokens, reasoningTokens, at, localDay, readerVersion, sourceFile, sourceOffset)
+        SELECT id, vendor, machineId, accountId, sessionId, parentSessionId, projectKey, model, tier, inputTokens, outputTokens,
+          cacheReadTokens, cacheWrite5mTokens, cacheWrite1hTokens, reasoningTokens, at, localDay, readerVersion, sourceFile, sourceOffset
+        FROM records;
       DROP TABLE records;
       ALTER TABLE recordsWithNullableSession RENAME TO records;
       CREATE INDEX records_at ON records(at);
@@ -157,6 +169,38 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS cursor_billed_usage_at ON cursorBilledUsage(at);
     `,
   },
+  {
+    // A check cannot be widened in place, so the readings table is rebuilt; records only gains a column.
+    version: 7,
+    sql: `
+      CREATE TABLE quotaObservationsWithSeverity (
+        quotaObservationId TEXT PRIMARY KEY,
+        vendor TEXT NOT NULL,
+        machineId TEXT NOT NULL,
+        accountId TEXT,
+        windowLabel TEXT NOT NULL,
+        windowMinutes INTEGER,
+        usedPercent REAL NOT NULL,
+        resetsAt TEXT,
+        observedAt TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('statusline', 'rollout', 'endpoint', 'claudeUsage')),
+        severity TEXT
+      );
+      INSERT INTO quotaObservationsWithSeverity
+        (quotaObservationId, vendor, machineId, accountId, windowLabel, windowMinutes, usedPercent, resetsAt, observedAt, scope, source)
+        SELECT quotaObservationId, vendor, machineId, accountId, windowLabel, windowMinutes, usedPercent, resetsAt, observedAt, scope, source
+        FROM quotaObservations;
+      DROP TABLE quotaObservations;
+      ALTER TABLE quotaObservationsWithSeverity RENAME TO quotaObservations;
+      CREATE INDEX quota_observations_series
+        ON quotaObservations(vendor, machineId, accountId, windowMinutes, scope, observedAt);
+    `,
+    then(database) {
+      const columns = database.all<{ name: string }>('PRAGMA table_info(records)').map((column) => column.name);
+      if (!columns.includes('tierName')) database.exec('ALTER TABLE records ADD COLUMN tierName TEXT');
+    },
+  },
 ];
 
 export function migrate(database: Database): number {
@@ -175,6 +219,7 @@ export function migrate(database: Database): number {
     for (const migration of migrations) {
       if (migration.version <= current) continue;
       database.exec(migration.sql);
+      migration.then?.(database);
       database.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('schemaVersion', ?)", [String(migration.version)]);
     }
     database.exec('COMMIT');

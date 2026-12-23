@@ -28,7 +28,7 @@ export const telemetryFields = [
   { key: 'vendorsPresent', description: 'vendors represented in the local store' },
   { key: 'models', description: 'vendor and model token and API-equivalent USD buckets' },
   { key: 'quotaExchangeRateBuckets', description: 'reported quota exchange-rate token buckets' },
-  { key: 'daysHistoryHeld', description: 'inclusive local calendar-day span held' },
+  { key: 'daysHistoryHeld', description: 'inclusive UTC calendar-day span held' },
 ] as const;
 
 export type TokenBucket = '<10k' | '10k-100k' | '100k-1m' | '1m-10m' | '10m+';
@@ -141,9 +141,10 @@ export function usdBucket(microUnits: number): UsdBucket {
   return '1k+';
 }
 
+// Reasoning tokens stand inside the output tokens, so they are not added.
 function totalTokens(record: StoreRecord): number {
   return record.inputTokens + record.outputTokens + record.cacheReadTokens
-    + record.cacheWrite5mTokens + record.cacheWrite1hTokens + record.reasoningTokens;
+    + record.cacheWrite5mTokens + record.cacheWrite1hTokens;
 }
 
 function telemetryModel(model: string): string {
@@ -182,7 +183,8 @@ function recordSummary(records: Iterable<StoreRecord>, timeZone?: string): {
 }
 
 function quotaBuckets(store: Store, clock: Clock, timeZone?: string): TelemetryQuotaBucket[] {
-  const rate = buildRate(store, { ...(timeZone ? { timeZone } : {}) }, new Date(clock.now()));
+  // Readings of `quota --fetch` never leave the machine, in no figure made from them either.
+  const rate = buildRate(store, { ...(timeZone ? { timeZone } : {}) }, new Date(clock.now()), true, false);
   const rows: TelemetryQuotaBucket[] = [];
   const otherGroups = new Map<string, { vendor: string; windowLabel: string; tokensPerPercent: number }>();
   for (const summary of rate.summaries) {
@@ -330,14 +332,23 @@ export async function setTelemetryChoice(storeOverride: string | undefined, enab
   await writeJsonAtomically(choiceFile(storeOverride), choice);
 }
 
+const telemetryOnValues = ['', 'on', '1', 'true', 'yes'];
+const telemetryOffValues = ['off', '0', 'false', 'no'];
+
 // DO_NOT_TRACK set to anything but empty, 0 or false is an opt-out. AIPLANAUDIT_TELEMETRY set to anything but empty,
 // on, 1, true or yes is an opt-out, an unrecognised value included. Values are compared in any case, untrimmed.
 export function environmentOptOut(environment: NodeJS.ProcessEnv = process.env): 'DO_NOT_TRACK=1' | 'AIPLANAUDIT_TELEMETRY=off' | null {
   const doNotTrack = environment.DO_NOT_TRACK?.toLowerCase();
   if (doNotTrack !== undefined && !['', '0', 'false'].includes(doNotTrack)) return 'DO_NOT_TRACK=1';
   const telemetry = environment.AIPLANAUDIT_TELEMETRY?.toLowerCase();
-  if (telemetry !== undefined && !['', 'on', '1', 'true', 'yes'].includes(telemetry)) return 'AIPLANAUDIT_TELEMETRY=off';
+  if (telemetry !== undefined && !telemetryOnValues.includes(telemetry)) return 'AIPLANAUDIT_TELEMETRY=off';
   return null;
+}
+
+// Whether a value of AIPLANAUDIT_TELEMETRY that is no known word is what stops sending in this run.
+export function telemetryValueUnknown(environment: NodeJS.ProcessEnv = process.env): boolean {
+  return environmentOptOut(environment) === 'AIPLANAUDIT_TELEMETRY=off'
+    && !telemetryOffValues.includes(environment.AIPLANAUDIT_TELEMETRY?.toLowerCase() ?? '');
 }
 
 function endpoint(environment: NodeJS.ProcessEnv): string {

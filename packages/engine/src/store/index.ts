@@ -23,6 +23,8 @@ export interface StoreRecord {
   projectKey: string | null;
   model: string | null;
   tier: 'standard' | 'fast' | 'priority' | 'batch' | 'long-context';
+  // The tier as the vendor's log words it, only where tier cannot say it; tier then says standard, and pricing reads this first.
+  tierName?: string | null;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -102,7 +104,9 @@ export interface QuotaObservation {
   resetsAt: string | null;
   observedAt: string;
   scope: string;
-  source: 'statusline' | 'rollout' | 'endpoint';
+  source: 'statusline' | 'rollout' | 'endpoint' | 'claudeUsage';
+  // The vendor's own word for how close the limit is, as read; none on a reading whose source gives no such word.
+  severity?: string | null;
 }
 
 export type ReconcileCategory = 'subagents' | 'rewrittenTranscripts' | 'priceTable' | 'forksAndResumes' | 'unknown';
@@ -221,8 +225,10 @@ export function localDay(at: string, timeZone?: string): string {
 export const recordColumns = [
   'id', 'vendor', 'machineId', 'accountId', 'sessionId', 'parentSessionId', 'projectKey', 'model', 'tier',
   'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWrite5mTokens', 'cacheWrite1hTokens', 'reasoningTokens',
-  'at', 'localDay', 'readerVersion', 'sourceFile', 'sourceOffset',
+  'at', 'localDay', 'readerVersion', 'sourceFile', 'sourceOffset', 'tierName',
 ] as const;
+
+const recordSelection = recordColumns.join(', ');
 
 const protectedRecordColumns = new Set<keyof StoreRecord>(['id', 'machineId']);
 
@@ -244,12 +250,21 @@ export function recordNewer(incoming: StoreRecord, stored: StoreRecord): boolean
   return incoming.sourceFile === stored.sourceFile && incoming.sourceOffset > stored.sourceOffset;
 }
 
+// A record without a tier word reads, and is digested, as it was before the column came: no receipt id moves for it.
+// The row is the driver's own new object and tierName its last field, so taking it off copies nothing: a report reads
+// every record.
+function recordRow(row: StoreRecord): StoreRecord {
+  if (row.tierName === null) delete row.tierName;
+  return row;
+}
+
 export function recordContent(record: StoreRecord): string {
-  return JSON.stringify(Object.fromEntries(recordColumns.map((column) => [column, record[column]])));
+  return JSON.stringify(Object.fromEntries(recordColumns.filter((column) => column !== 'tierName' || (record.tierName ?? null) !== null)
+    .map((column) => [column, record[column]])));
 }
 
 function recordValues(record: StoreRecord): SqlValue[] {
-  return recordColumns.map((column) => record[column]);
+  return recordColumns.map((column) => record[column] ?? null);
 }
 
 interface StoredCursorBilledUsage extends Omit<CursorBilledUsage, 'maxMode' | 'free'> {
@@ -316,7 +331,7 @@ function databaseOptions(file: string, readonly: boolean, options: OpenStoreOpti
   };
 }
 
-function recordQuery(query: RecordQuery, order = 'julianday(at), id', select = '*'): { sql: string; params: SqlValue[] } {
+function recordQuery(query: RecordQuery, order = 'julianday(at), id', select = recordSelection): { sql: string; params: SqlValue[] } {
   const where: string[] = [];
   const params: SqlValue[] = [];
   const add = (clause: string, value: SqlValue): void => { where.push(clause); params.push(value); };
@@ -413,7 +428,7 @@ export async function openStore(options: OpenStoreOptions = {}): Promise<Store> 
     const active = database;
     const upsertRecord = (record: StoreRecord): RecordWriteResult => {
       if (readonly) throw new Error('store is read-only');
-      const stored = active.get<StoreRecord>('SELECT * FROM records WHERE id = ?', [record.id]);
+      const stored = active.get<StoreRecord>(`SELECT ${recordSelection} FROM records WHERE id = ?`, [record.id]);
       if (!stored) {
         const placeholders = recordColumns.map(() => '?').join(', ');
         active.run(`INSERT INTO records(${recordColumns.join(', ')}) VALUES (${placeholders})`, recordValues(record));
@@ -424,7 +439,7 @@ export async function openStore(options: OpenStoreOptions = {}): Promise<Store> 
       if (!recordNewer(record, stored)) return recordContent(record) === recordContent(stored) ? 'unchanged' : 'keptNewer';
       const mutable = recordColumns.filter((column) => !protectedRecordColumns.has(column));
       active.run(`UPDATE records SET ${mutable.map((column) => `${column} = ?`).join(', ')} WHERE id = ?`,
-        [...mutable.map((column) => record[column]), stored.id]);
+        [...mutable.map((column) => record[column] ?? null), stored.id]);
       return 'updated';
     };
     return {
@@ -466,21 +481,23 @@ export async function openStore(options: OpenStoreOptions = {}): Promise<Store> 
           VALUES (?, ?, ?, ?, ?)`, [cursor.sourceFile, cursor.size, cursor.mtime, cursor.byteOffset, cursor.readerVersion]);
       },
       records() {
-        return active.all<StoreRecord>('SELECT * FROM records ORDER BY at, id');
+        return active.all<StoreRecord>(`SELECT ${recordSelection} FROM records ORDER BY at, id`).map(recordRow);
       },
       recordIds() {
         return active.all<{ id: string }>('SELECT id FROM records ORDER BY id').map((row) => row.id);
       },
       queryRecords(query) {
         const bounded = recordQuery(query);
-        return active.all<StoreRecord>(bounded.sql, bounded.params);
+        return active.all<StoreRecord>(bounded.sql, bounded.params).map(recordRow);
       },
       iterateRecords(query) {
         const bounded = recordQuery(query);
+        // The driver's own rows, whose tierName may be null: a step between for each would grow the memory of a report.
         return active.iterate<StoreRecord>(bounded.sql, bounded.params);
       },
       *iterateRecordContentsById(query) {
-        const json = `json_object(${recordColumns.flatMap((column) => [`'${column}'`, column]).join(', ')}) AS content`;
+        const object = (columns: readonly string[]): string => `json_object(${columns.flatMap((column) => [`'${column}'`, column]).join(', ')})`;
+        const json = `CASE WHEN tierName IS NULL THEN ${object(recordColumns.filter((column) => column !== 'tierName'))} ELSE ${object(recordColumns)} END AS content`;
         const bounded = recordQuery(query, 'id', json);
         for (const row of active.iterate<{ content: string }>(bounded.sql, bounded.params)) yield row.content;
       },
@@ -500,10 +517,10 @@ export async function openStore(options: OpenStoreOptions = {}): Promise<Store> 
       insertQuotaObservation(observation) {
         if (readonly) throw new Error('store is read-only');
         return active.run(`INSERT OR IGNORE INTO quotaObservations
-          (quotaObservationId, vendor, machineId, accountId, windowLabel, windowMinutes, usedPercent, resetsAt, observedAt, scope, source)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [observation.quotaObservationId, observation.vendor, observation.machineId,
+          (quotaObservationId, vendor, machineId, accountId, windowLabel, windowMinutes, usedPercent, resetsAt, observedAt, scope, source, severity)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [observation.quotaObservationId, observation.vendor, observation.machineId,
           observation.accountId, observation.windowLabel, observation.windowMinutes, observation.usedPercent, observation.resetsAt,
-          observation.observedAt, observation.scope, observation.source]).changes > 0;
+          observation.observedAt, observation.scope, observation.source, observation.severity ?? null]).changes > 0;
       },
       quotaObservations() {
         return active.all<QuotaObservation>('SELECT * FROM quotaObservations ORDER BY observedAt, quotaObservationId');

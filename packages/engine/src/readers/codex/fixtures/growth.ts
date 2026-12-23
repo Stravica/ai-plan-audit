@@ -131,6 +131,7 @@ export async function openMachineStore(folder: string, machineId = 'machine-synt
 
 export type TokenFields = Pick<StoreRecord, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWrite5mTokens' | 'cacheWrite1hTokens' | 'reasoningTokens'>;
 
+// What the earlier build stored: cache writes stand in ordinary input and again in their own field.
 export const tokensOf = (value: Figures): TokenFields => ({
   inputTokens: value.input_tokens - value.cached_input_tokens, outputTokens: value.output_tokens,
   cacheReadTokens: value.cached_input_tokens, cacheWrite5mTokens: value.cache_write_input_tokens ?? 0,
@@ -163,7 +164,7 @@ export interface WrongFile {
   readings: StoredReading[];
   // The session Codex's own log database holds as priority.
   prioritySession?: string;
-  // What one clean scan counts over the whole file: input, cache read, output.
+  // What one clean scan counts over the whole file: input less cache reads and cache writes, cache read, output.
   counted: [number, number, number];
 }
 
@@ -248,7 +249,7 @@ const perResponse: WrongFile = (() => {
     readings: [{ line: 4, window: limit(10, FIVE_HOURS, RESET), account, model: 'gpt-5' },
       { line: 6, window: limit(12, FIVE_HOURS, RESET) }, { line: 6, window: limit(3, WEEK) },
       { line: 9, window: limit(14, FIVE_HOURS, RESET), model: 'gpt-6-sol' }],
-    counted: [2200, 1000, 300],
+    counted: [2100, 1000, 300],
   };
 })();
 
@@ -269,7 +270,7 @@ const runningTotals: WrongFile = (() => {
       { line: 4, id: totalId('unknown', totalC), tokens: lastC, session: 'unknown' }],
     readings: [{ line: 2, window: limit(20, FIVE_HOURS, RESET), account, model: 'gpt-5' },
       { line: 3, window: limit(22, FIVE_HOURS, RESET) }, { line: 3, window: limit(4, WEEK) }],
-    counted: [650, 250, 60],
+    counted: [600, 250, 60],
   };
 })();
 
@@ -340,7 +341,7 @@ const bothKinds: WrongFile = (() => {
       { line: 6, id: responseId('response-b3'), tokens: lastC, session: 'unknown' }],
     readings: [{ line: 3, window: limit(30, FIVE_HOURS, RESET), account, model: 'gpt-5' },
       { line: 5, window: limit(32, FIVE_HOURS, RESET) }, { line: 7, window: limit(34, FIVE_HOURS, RESET) }],
-    counted: [650, 250, 60],
+    counted: [600, 250, 60],
   };
 })();
 
@@ -362,7 +363,7 @@ const twoSessions: WrongFile = (() => {
       { line: 6, id: responseId('response-m3'), tokens: lastC, session: second, parent: first, account: 'account-second', cwd: later, model: 'gpt-6-sol' }],
     wrong: [{ line: 3, id: responseId('response-m2'), tokens: lastB, session: 'unknown' }],
     readings: [],
-    counted: [650, 250, 60],
+    counted: [600, 250, 60],
   };
 })();
 

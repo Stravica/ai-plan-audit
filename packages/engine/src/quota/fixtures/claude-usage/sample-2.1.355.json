@@ -1,0 +1,181 @@
+{
+ "exitCode": 0,
+ "stderrLines": 0,
+ "events": [
+  {
+   "type": "system",
+   "subtype": "init",
+   "keysOnly": [
+    "additional_directories",
+    "agents",
+    "analytics_disabled",
+    "apiKeySource",
+    "capabilities",
+    "claude_code_version",
+    "cwd",
+    "fast_mode_disabled_reason",
+    "fast_mode_state",
+    "mcp_servers",
+    "memory_paths",
+    "messaging_socket_path",
+    "model",
+    "original_cwd",
+    "output_style",
+    "per_turn_effort_active",
+    "permissionMode",
+    "plugins",
+    "product_feedback_disabled",
+    "sandbox_enabled",
+    "served_by_anthropic",
+    "session_id",
+    "skills",
+    "slash_commands",
+    "subtype",
+    "terminal_slash_commands",
+    "tools",
+    "type",
+    "ultrathink_available",
+    "ultrathink_typed_raises",
+    "uuid",
+    "view_mode",
+    "written_at"
+   ]
+  },
+  {
+   "type": "assistant",
+   "usage_report": {
+    "session": {
+     "total_cost_usd": 0,
+     "total_api_duration_ms": 0,
+     "total_duration_ms": 0,
+     "total_lines_added": 0,
+     "total_lines_removed": 0,
+     "model_usage": {}
+    },
+    "rate_limits": {
+     "limits": [
+      {
+       "kind": "weekly_all",
+       "group": "weekly",
+       "percent": 12,
+       "resets_at": "2100-01-08T00:00:00+00:00",
+       "scope": null,
+       "severity": "normal",
+       "is_active": true
+      },
+      {
+       "kind": "weekly_scoped",
+       "group": "weekly",
+       "percent": 12,
+       "resets_at": "2100-01-08T00:00:00+00:00",
+       "scope": {
+        "model": {
+         "display_name": "Fable"
+        },
+        "surface": null
+       },
+       "severity": "normal",
+       "is_active": false
+      }
+     ],
+     "extra_usage": {
+      "is_enabled": false,
+      "monthly_limit": null,
+      "used_credits": null,
+      "utilization": null,
+      "currency": null
+     }
+    }
+   },
+   "local_command_run": {
+    "command": "usage",
+    "args": ""
+   },
+   "parent_tool_use_id": null,
+   "otherKeys": [
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>"
+   ],
+   "message": {
+    "model": "<synthetic>",
+    "role": "assistant",
+    "stop_reason": "end_turn",
+    "usage": {
+     "output_tokens_details": null,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cache_creation_input_tokens": 0,
+     "cache_read_input_tokens": 0,
+     "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+     },
+     "service_tier": null,
+     "cache_creation": {
+      "ephemeral_1h_input_tokens": 0,
+      "ephemeral_5m_input_tokens": 0
+     },
+     "inference_geo": null,
+     "iterations": null,
+     "speed": null,
+     "fallback_credit": null
+    },
+    "contentTypes": [
+     "<text>"
+    ]
+   }
+  },
+  {
+   "type": "result",
+   "subtype": "success",
+   "is_error": false,
+   "num_turns": 0,
+   "total_cost_usd": 0,
+   "local_command": "usage",
+   "credential_expires_at": "2100-01-01T00:00:00.000Z",
+   "stop_reason": null,
+   "usage": {
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    },
+    "input_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "output_tokens": 0,
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "<text>",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 0,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "",
+    "iterations": [],
+    "speed": "<text>",
+    "fallback_credit": null
+   },
+   "otherKeys": [
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>",
+    "<text>"
+   ]
+  }
+ ]
+}

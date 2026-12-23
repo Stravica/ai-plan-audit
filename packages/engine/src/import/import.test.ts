@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { exportDocument } from '../export/index.js';
-import { openStore, recordColumns, recordContent, storeDigest, type StoreRecord } from '../store/index.js';
+import { openStore, recordColumns, storeDigest, type StoreRecord } from '../store/index.js';
 import { withTempFolder } from '../test-helpers.js';
 import { importFile, ImportFormatError, parseImport } from './index.js';
 
@@ -16,7 +16,7 @@ const record = (overrides: Partial<StoreRecord> = {}): StoreRecord => ({
 });
 
 const csvCell = (value: unknown): string => {
-  const text = value === null ? '' : String(value);
+  const text = value === null || value === undefined ? '' : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
 
@@ -137,7 +137,7 @@ test('JSON NDJSON and CSV normalize to identical records and receipt ids', async
       const storeFolder = path.join(folder, `store-${name}`);
       receipts.push((await importFile(file, storeFolder)).receiptId);
       const store = await openStore({ storeOverride: storeFolder, readonly: true });
-      digests.push(store.records().map(recordContent).join('\n'));
+      digests.push(JSON.stringify(store.records().map((item) => Object.fromEntries(Object.entries(item).map(([field, value]) => [field, value ?? null])))));
       assert.equal(store.rawEvents().length, 0);
       assert.equal(store.database.all('SELECT * FROM cursors').length, 0);
       await store.close();

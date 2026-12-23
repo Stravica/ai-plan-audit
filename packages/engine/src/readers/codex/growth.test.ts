@@ -11,7 +11,7 @@ import { openDatabase } from '../../store/database.js';
 import { hashValue, type Store, type StoreRecord } from '../../store/index.js';
 import { withTempFolder } from '../../test-helpers.js';
 import {
-  figures, fileText, growSession, limit, lineOffsets, message, minute, openMachineStore, plantWrongStore, responseId, sessionFile,
+  figures, growSession, limit, lineOffsets, message, minute, openMachineStore, plantWrongStore, responseId, sessionFile,
   sessionMeta, settings, storedReading, storedRecord, tokenCount, tokensOf, totalId, turnContext, usageRecord, wrongFiles,
   writeSession, type LoggedLine, type WrongFile,
 } from './fixtures/growth.js';
@@ -226,13 +226,10 @@ test('SC8: a session begun on running totals and continued on per-response recor
     await growSession(file, newer);
     await scan();
     const whole = held(await clean(), [file]);
-    // One scan of the finished file has the newer records alone, and marks no older line as a record.
-    assert.deepEqual(whole.records.map((row) => row.id), [responseId('response-n1'), responseId('response-n2')]);
-    const cut = Buffer.byteLength(fileText(older));
-    assert.deepEqual(allDifferences(held(store, [file]), {
-      records: [...before.records, ...whole.records], readings: whole.readings, cursor: whole.cursor,
-      rawEvents: [...before.rawEvents, ...whole.rawEvents.filter((row) => Number(row.sourceOffset) >= cut)],
-    }), []);
+    // One scan of the finished file counts the older totals too, up to the first per-response record.
+    assert.deepEqual(whole.records.map((row) => row.id).sort(), [...before.records.map((row) => row.id),
+      responseId('response-n1'), responseId('response-n2')].sort());
+    assert.deepEqual(allDifferences(held(store, [file]), whole), []);
   });
 });
 
@@ -253,8 +250,8 @@ const counted = (store: Store, lines: LoggedLine[]): Row[] => {
     inputTokens: row.inputTokens, outputTokens: row.outputTokens, cacheReadTokens: row.cacheReadTokens,
     cacheWrite5mTokens: row.cacheWrite5mTokens, cacheWrite1hTokens: row.cacheWrite1hTokens, reasoningTokens: row.reasoningTokens }));
 };
-const wantedCount = (line: number, total: typeof totals[number], tokens: typeof totals[number]): Row =>
-  ({ id: totalId('session-growth', total), line, at: minute(line), session: 'session-growth', ...tokensOf(tokens) });
+const wantedCount = (line: number, total: typeof totals[number], tokens: typeof totals[number], again = ''): Row =>
+  ({ id: `${totalId('session-growth', total)}${again}`, line, at: minute(line), session: 'session-growth', ...tokensOf(tokens) });
 
 async function scannedAt(lines: LoggedLine[], stops: number[], check: (store: Store) => void): Promise<void> {
   await withWorld(async ({ codexHome, store, scan }) => {
@@ -306,13 +303,13 @@ const returningRecord = (store: Store): Row[] => counted(store, returningLines).
 
 test('SC8b: a total that comes back after going down is not a repeat, in one scan', async () => {
   await scannedAt(returningLines, [], (store) => {
-    assert.deepEqual(returningRecord(store), [wantedCount(4, totals[0]!, figures(300, 80, 0, 20, 2))]);
+    assert.deepEqual(returningRecord(store), [wantedCount(4, totals[0]!, figures(300, 80, 0, 20, 2), ':2')]);
   });
 });
 
 test('SC8b: a total that comes back after going down is not a repeat, cut before it', async () => {
   await scannedAt(returningLines, [4], (store) => {
-    assert.deepEqual(returningRecord(store), [wantedCount(4, totals[0]!, figures(300, 80, 0, 20, 2))]);
+    assert.deepEqual(returningRecord(store), [wantedCount(4, totals[0]!, figures(300, 80, 0, 20, 2), ':2')]);
   });
 });
 
@@ -420,10 +417,10 @@ test('SC9: each repaired row counts as an updated record, and none as added', as
 // Files with no session_meta, whose lines name no session either.
 const unplaced: WrongFile = {
   name: 'no session_meta', version: 'unknown', wrongFrom: 0,
-  lines: [turnContext(40, 'gpt-5', cwd), usageRecord(41, 'response-u1', turns[1]!), usageRecord(42, 'response-u2', turns[2]!)],
-  right: [], readings: [], counted: [350, 150, 30],
+  lines: [turnContext(40, 'gpt-5', cwd), usageRecord(41, 'response-u1', turns[1]!), usageRecord(42, 'response-u2', turns[3]!)],
+  right: [], readings: [], counted: [450, 100, 45],
   wrong: [{ line: 1, id: responseId('response-u1'), tokens: turns[1]!, session: 'unknown', cwd, model: 'gpt-5' },
-    { line: 2, id: responseId('response-u2'), tokens: turns[2]!, session: 'unknown', cwd, model: 'gpt-5' }],
+    { line: 2, id: responseId('response-u2'), tokens: turns[3]!, session: 'unknown', cwd, model: 'gpt-5' }],
 };
 const unplacedTotals: WrongFile = {
   name: 'no session_meta, running totals', version: 'unknown', wrongFrom: 0,
@@ -432,13 +429,14 @@ const unplacedTotals: WrongFile = {
   wrong: [{ line: 1, id: totalId('unknown', totals[1]!), tokens: turns[1]!, session: 'unknown', cwd, model: 'gpt-5' }],
 };
 // The session_meta line stands after the first usage line, so it says nothing of that line.
+const laterTotal = figures(950, 200, 0, 75, 8);
 const metaAfter: WrongFile = {
   name: 'a session_meta after the line', version: 'unknown', wrongFrom: 0, versions: { 1: '0.152.0', 2: '0.152.0' },
-  lines: [tokenCount(45, { total: totals[2]!, last: turns[2]! }), sessionMeta(46, { session: 'session-late', cwd, account: 'account-late', version: '0.152.0' }),
-    tokenCount(47, { total: totals[3]!, last: turns[3]! })],
-  readings: [], counted: [400, 150, 45],
-  right: [{ line: 2, id: totalId('session-late', totals[3]!), tokens: turns[3]!, session: 'session-late', cwd, account: 'account-late' }],
-  wrong: [{ line: 0, id: totalId('unknown', totals[2]!), tokens: turns[2]!, session: 'unknown' }],
+  lines: [tokenCount(45, { total: totals[1]!, last: turns[1]! }), sessionMeta(46, { session: 'session-late', cwd, account: 'account-late', version: '0.152.0' }),
+    tokenCount(47, { total: laterTotal, last: turns[3]! })],
+  readings: [], counted: [450, 100, 45],
+  right: [{ line: 2, id: totalId('session-late', laterTotal), tokens: turns[3]!, session: 'session-late', cwd, account: 'account-late' }],
+  wrong: [{ line: 0, id: totalId('unknown', totals[1]!), tokens: turns[1]!, session: 'unknown' }],
 };
 
 const recordsOf = (store: Store, target: string): StoreRecord[] => store.records().filter((row) => row.sourceFile === hashValue(target));

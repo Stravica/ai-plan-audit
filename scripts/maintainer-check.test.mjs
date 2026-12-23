@@ -160,7 +160,7 @@ test('maintainer workflow is dispatch-only with least privilege and pinned tools
   const workflow = await readFile(path.join(repositoryRoot, '.github', 'workflows', 'maintainer.yml'), 'utf8');
   assert.match(workflow, /workflow_dispatch:\s*\n\s+inputs:\s*\n\s+plantedBreak:/);
   assert.match(workflow, /default: ''/);
-  assert.match(workflow, /# schedule disabled while the repository is private to avoid paid Actions minutes\./);
+  assert.match(workflow, /# schedule disabled; this workflow runs only when started by hand\./);
   assert.match(workflow, /# schedule:\s*\n\s+#\s+- cron: '17 5 \* \* \*'/);
   assert.doesNotMatch(workflow, /^\s+schedule:/m);
   assert.match(workflow, /permissions:\s*\n\s+contents: read\s*\n\s+issues: write/);
@@ -180,7 +180,7 @@ test('maintainer workflow is dispatch-only with least privilege and pinned tools
   assert.doesNotMatch(workflow.replace('persist-credentials: false', ''), /model|credential|sign-in/i);
 });
 
-// UC11-refuse (ruling 53 item 4): steps that mean to reach a release feed, each as `<file>: <job>: <step line>`. None
+// UC11-refuse: steps that mean to reach a release feed, each as `<file>: <job>: <step line>`. None
 // of the workflows has one in this round.
 const updateCheckFeedSteps = new Set([]);
 
@@ -264,7 +264,7 @@ test('maintainer data-source and privacy disclosures exclude installed CLI user 
 
 test('privacy network paragraph says Cursor is read with no network call', async () => {
   const privacy = await readFile(path.join(repositoryRoot, 'docs', 'privacy.md'), 'utf8');
-  assert.ok(privacy.includes("The configured aggregate endpoint is `https://aiplanaudit.app/api/v1/aggregate`. With telemetry on, an ordinary command can send an aggregate snapshot after printing its output. When you run `prices --check`, it makes network requests to check prices. It reads the public LiteLLM model price JSON and models.dev API JSON to check prices. Neither response is stored. Each response is limited to 16 MiB and 25 seconds. Cursor is read from local files only, with no network call.\n"));
+  assert.ok(privacy.includes("The configured aggregate endpoint is `https://aiplanaudit.app/api/v1/aggregate`. With telemetry on, an ordinary command can send an aggregate snapshot after printing its output. When you run `prices --check`, it makes network requests to check prices. It reads the public LiteLLM model price JSON and models.dev API JSON to check prices. Neither response is stored. Each response is limited to 16 MiB and 25 seconds. `quota --fetch` starts Claude Code, which makes its own request to Anthropic. Cursor is read from local files only, with no network call.\n"));
 });
 
 test('maintainer check is wired into root scripts and the full test run', async () => {

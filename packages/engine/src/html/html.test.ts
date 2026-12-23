@@ -71,7 +71,7 @@ after(async () => { if (folder) await rm(folder, { recursive: true, force: true 
 
 test('layout check 01: sections follow the binding order without scripts', () => {
   assert.equal(status, 0, stderr);
-  const positions = ['overview', 'activity', 'totals', 'cache', 'quota', 'rates', 'reconcile'].map((id) => html.indexOf(`id="${id}"`));
+  const positions = ['overview', 'activity', 'totals', 'cache', 'quota', 'rates'].map((id) => html.indexOf(`id="${id}"`));
   assert.ok(positions.every((value) => value >= 0));
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right));
   assert.ok(html.indexOf('class="footer') > (positions.at(-1) ?? 0));
@@ -270,7 +270,7 @@ test('layout check 04: model summary uses report values and an external unpriced
   assert.match(element('model-summary'), /claude-opus-4-1/);
   assert.match(element('model-summary'), /gpt-5/);
   assert.match(element('unpriced-state'), /Unpriced[\s\S]*-/);
-  assert.match(html, /recorded models are priced|unpriced models are listed/i);
+  assert.match(html, /recorded models are priced|A \+ after a cost means usage without a price is excluded/);
 });
 
 test('layout check 05: coverage and receipt repeat without truncation', () => {
@@ -489,8 +489,8 @@ test('HTML export defaults to no session ids and the explicit form includes ever
     const safeReport = JSON.parse(/id="report-data">([\s\S]*?)<\/script>/.exec(safe.stdout)?.[1] ?? '{}') as { rows: unknown[] };
     const fullReport = JSON.parse(/id="report-data">([\s\S]*?)<\/script>/.exec(full.stdout)?.[1] ?? '{}') as { rows: unknown[] };
     assert.deepEqual(safeReport.rows, fullReport.rows);
-    assert.ok(safe.stdout.includes("This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. The embedded report data contains no machine ids. Session ids, prompts, paths and project names are not included."));
-    assert.ok(full.stdout.includes("This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. Session ids and parent session ids appear only in embedded report data, which also includes machine ids. Prompts, paths and project names are not included."));
+    assert.ok(safe.stdout.includes("This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. They also show scope and any severity other than normal. The embedded report data contains no machine ids. Session ids, prompts, paths and project names are not included."));
+    assert.ok(full.stdout.includes("This file contains daily, weekly and monthly usage totals and model summaries from this store. It also includes cache and idle-gap totals, quota windows, rate and drift, coverage and a receipt id. Quota windows include percentages and reset times. They also show scope and any severity other than normal. Session ids and parent session ids appear only in embedded report data, which also includes machine ids. Prompts, paths and project names are not included."));
   } finally { await rm(scoped, { recursive: true, force: true }); }
 });
 
@@ -767,11 +767,8 @@ test('layout check 25: the report has no Subagent tree section, link, rule or wo
   assert.deepEqual(treeTraces(html), []);
 });
 
-test('layout check 26: reconcile categories are explicit no-data states', () => {
-  const reconcile = element('reconcile');
-  for (const label of ['Subagents', 'Rewritten transcripts', 'Price table', 'Forks and resumes', 'Unknown']) assert.match(reconcile, new RegExp(label));
-  assert.equal([...reconcile.matchAll(/>No data</g)].length, 6);
-  assert.doesNotMatch(reconcile, />0(?:\.0+)?</);
+test('layout check 26: the report has no Reconcile section, link or sentence', () => {
+  assert.deepEqual([/id="reconcile"/, /href="#reconcile"/, /reconcil/i].filter((pattern) => pattern.test(html)).map(String), []);
 });
 
 test('layout check 27: visible prose has no disallowed dashes or private fixture identifiers', () => {
@@ -793,12 +790,13 @@ test('layout check 28: each visible daily measurement traces to an embedded repo
 
 test('layout check 29: headings tables and scroll regions expose their structure', () => {
   assert.equal(occurrences(/<h1\b/g), 1);
-  assert.ok(occurrences(/<h2\b/g) >= 7);
+  assert.ok(occurrences(/<h2\b/g) >= 6);
   assert.ok(occurrences(/<caption>/g) >= 6);
   assert.ok(occurrences(/scope="col"/g) >= 6);
   assert.ok(occurrences(/scope="row"/g) >= 6);
   assert.ok(occurrences(/class="table-scroll"[^>]+role="region"[^>]+tabindex="0"/g) >= 3);
   assert.deepEqual(tablesOutsideRegions(html), []);
+  assert.equal(/<h[1-6]\b/.exec(html)?.[0], '<h1', 'the first heading of any level in the page is the h1');
 });
 
 test('layout check 30: overview figures use canonical mono spans', () => {
@@ -845,12 +843,12 @@ test('RT1: the report has no Subagent tree section, link, rule or words, on the 
   });
 });
 
-test('RT2: the section links and section headings read exactly the six sections in order', () => {
+test('RT2: the section links and section headings read exactly the five sections in order', () => {
   const nav = /<nav class="contents[^"]*"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
   assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)">([^<]*)<\/a>/g)].map((match) => `${match[1]} ${match[2]}`),
-    ['activity Activity', 'totals Totals', 'cache Cache and gaps', 'quota Quota', 'rates Rate and drift', 'reconcile Reconcile']);
+    ['activity Activity', 'totals Totals', 'cache Cache and gaps', 'quota Quota', 'rates Rate and drift']);
   assert.deepEqual([...html.matchAll(/<section\b[^>]*\sclass="section"[^>]*>[\s\S]*?<h2\b[^>]*>([^<]*)<\/h2>/g)].map((match) => match[1]),
-    ['Recorded activity', 'Totals by period', 'Cache and idle gaps', 'Quota windows', 'Exchange rate and drift', 'Reconcile']);
+    ['Recorded activity', 'Totals by period', 'Cache and idle gaps', 'Quota windows', 'Exchange rate and drift']);
 });
 
 test('HTML change from median says no rate for the selected week where a series has a median but no rise this week, and not enough data without a median', async () => {
@@ -896,7 +894,7 @@ const chartTexts = (chart: string): ChartText[] => [...chart.matchAll(/(<text\b[
   const left = anchor === 'middle' ? x - width / 2 : anchor === 'end' ? x - width : x;
   return { tag, content, x, y, anchor, left, right: left + width, top: y - size, bottom: y };
 });
-// A tick's compact number (ruling 5): no suffix below 1,000, k from 1,000, M from 1,000,000, at most four characters,
+// A tick's compact number: no suffix below 1,000, k from 1,000, M from 1,000,000, at most four characters,
 // a decimal k only under 10k and not whole. Read as its number with a tolerance of half a unit of its last shown digit.
 const compactTick = (text: string): { value: number; tolerance: number } | undefined => {
   const match = /^(0|[1-9]\d*)(?:\.(\d+))?([kM]?)$/.exec(text);
@@ -911,7 +909,7 @@ const compactTick = (text: string): { value: number; tolerance: number } | undef
 };
 const boxesMeet = (one: ChartText, other: ChartText): boolean =>
   one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom;
-// Ruling 6's Reset-label read (HR3, HR3b, HR3c, HR3d and the twin of layout check 19; check 19 in
+// The Reset-label read (HR3, HR3b, HR3c, HR3d and the twin of layout check 19; check 19 in
 // scripts/html-checks.mjs carries the same rule and numbers). The label's box is the 20-unit estimate run down to
 // y plus 5 for the descent; it lies wholly on one side of its dashed line with its nearer edge at most 12 units from
 // it, inside the plot (x 40 to 400, y 0 to 190), at least half the 3-unit stroke from every trend-line segment, at
@@ -1207,7 +1205,7 @@ test('HR4: each chart carries zero, half and report-maximum y ticks on the one s
     for (const chart of chartsOf(markup)) {
       const ticks = chartTexts(chart).filter((text) => isTick(text.tag));
       for (const tick of ticks) assert.ok(tick.anchor === 'end' && tick.x <= 36, `tick "${tick.content}" is ${tick.anchor}-anchored at x ${tick.x}`);
-      // Ruling 5: the half tick is left out when it would sit closer than 15 units to its neighbour.
+      // The half tick is left out when it would sit closer than 15 units to its neighbour.
       const expected = scale * reportMaximum / 2 < 15 ? [0, reportMaximum] : [0, reportMaximum / 2, reportMaximum];
       assert.equal(ticks.length, expected.length, `ticks: ${ticks.map((tick) => tick.content).join(', ')}`);
       for (const value of expected) {
@@ -1255,7 +1253,7 @@ test('RT4: the change from median word states carry rate-note in body type and a
 test('HR5: the By model table sits in a named focusable scroll region and no fixed table layout applies to it at any width', () => {
   assert.deepEqual(tablesOutsideRegions(element('model-summary')), []);
   assert.match(element('model-summary'), /<table\b[^>]*class="[^"]*model-table/);
-  // Ruling 6: every .model-table rule, top level and in every @media block, and every bare table rule outside print.
+  // Every .model-table rule, top level and in every @media block, and every bare table rule outside print.
   const styles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map((match) => match[1] ?? '').join('\n');
   const print = mediaBlock(styles, '@media print');
   assert.ok(print.length > 0);
