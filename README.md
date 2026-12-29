@@ -69,7 +69,7 @@ See quota windows exactly as each vendor reported them.
 <td width="50%" valign="top">
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-receipt-dark.svg"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-receipt-light.svg" width="48" height="48" alt="Stored receipts"></picture><br>
 <strong>Stored receipts</strong><br>
-Reprint any saved receipt or reproduce a report receipt. Report receipts list date coverage, price sources, unpriced models and totals. Saved quota, rate and drift receipts also print their figures, unless saved by an older version.
+Reprint any saved receipt or reproduce a report receipt. Report receipts list date coverage, price sources, unpriced models and totals. Saved quota, rate and drift receipts also print their figures. A receipt saved without figures by an older version prints without them until that receipt is made again with figures.
 </td>
 <td width="50%" valign="top">
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-html-dark.svg"><img src="https://raw.githubusercontent.com/Stravica/ai-plan-audit/HEAD/docs/assets/readme/icon-html-light.svg" width="48" height="48" alt="Local HTML report"></picture><br>
@@ -140,7 +140,7 @@ Telemetry is on by default and starts sending on a later run, after you have see
 ## Remove the tool and its data
 
 1. If you installed the Claude status line hook, run `aiplanaudit statusline remove` first. It needs the installed command.
-2. Run `aiplanaudit sources` to find the store, then delete the data folder that holds it. Deleting this folder permanently deletes your stored usage history and receipts.
+2. Run `aiplanaudit sources` to find the store, then delete the data folder that holds it. Deleting this folder permanently deletes your stored usage history and receipts. If you set `AIPLANAUDIT_HOME` and used `quota --fetch`, also delete the empty `claude-usage` folder that command creates in the default data folder.
 3. Run `npm uninstall -g aiplanaudit` last to remove the command.
 
 ## Docs

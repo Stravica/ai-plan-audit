@@ -69,6 +69,7 @@ const quotaUsage = {
 const idleOptionUsage = {
   scanNoScan: 'scan conflicts with --no-scan. Remove --no-scan to run aiplanaudit scan.',
   receiptFilter: 'receipt with an id does not accept report filters such as --vendor or --since. Remove the filters, or use receipt --for to make a report receipt.',
+  receiptIdAndFor: 'Cannot combine receipt <id>, which prints a saved receipt, with receipt --for, which makes a new report receipt; nothing was done.',
   exportFormats: 'export cannot use two different formats from --format, --csv or --ndjson. Choose one format.',
   exportSessionIds: '--full-session-ids requires an HTML export. Use export --format html, or remove --full-session-ids.',
   exportZone: 'export --tz requires an HTML export. Use --format html, or remove --tz.',
@@ -227,7 +228,8 @@ function parseFlags(args: string[], verb: VerbDefinition, takesOne = false): Par
   }
   const runs = !result.help && !result.bareVersion;
   if (verb.name === 'export' && runs) chooseExportFormat(result, given.has('--format'), given.has('--tz'));
-  if (verb.name === 'receipt' && runs && result.positional !== undefined && !result.receiptFor
+  if (verb.name === 'receipt' && runs && result.positional !== undefined && result.receiptFor) throw new UsageError(idleOptionUsage.receiptIdAndFor);
+  if (verb.name === 'receipt' && runs && result.positional !== undefined
     && [...given].some((arg) => receiptFilters.has(arg))) throw new UsageError(idleOptionUsage.receiptFilter);
   if ([result.json, result.csv, result.ndjson].filter(Boolean).length > 1) throw new UsageError('choose only one of --json, --csv or --ndjson');
   if (verb.name === 'quota' && runs) checkQuotaOptions(result, given.has('--timeout'));

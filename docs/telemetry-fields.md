@@ -24,6 +24,8 @@ The queue keeps `calendarDay` beside each payload to enforce the limit of one sn
 
 Telemetry has no new fields. Token ranges count input, output, cache reads and cache writes. Reasoning tokens now count once within output instead of twice, so some token ranges are lower. Codex cache write prices make some cost ranges appear. Quota ranges still require a percentage rise between paired quota readings. Both readings must now have reset times less than 60 seconds apart, changing some quota ranges.
 
+A day's range can differ from what an earlier version would have sent. An update can correct stored usage or bring new prices.
+
 Token totals and quota exchange rates use these buckets:
 
 - `<10k`

@@ -21,8 +21,10 @@ export async function rateResult(storeOverride: string | undefined, options: Rat
 
 const noRateYetLine = 'no rate for the selected week';
 
-export const rateSummaryLines = (summaries: RateSummary[]): string[] => summaries.filter((row) => row.model === null).map((summary) => 
-  `${summary.series.vendor} ${summary.series.windowLabel}: median ${summary.median?.tokensPerPercent.total ?? 'not enough data'}, trend ${summary.trendPercent === null ? (summary.median && !summary.current?.tokensPerPercent ? noRateYetLine : 'not enough data') : `${summary.trendPercent >= 0 ? '+' : ''}${summary.trendPercent.toFixed(1)}%`}`);
+// The lines over all models. With --model the summaries hold that model alone, and its line names it.
+export const rateSummaryLines = (summaries: RateSummary[]): string[] => summaries
+  .filter((row) => row.model === null || !summaries.some((other) => other.model === null)).map((summary) =>
+    `${summary.series.vendor} ${summary.series.windowLabel}${summary.model === null ? '' : ` ${summary.model}`}: median ${summary.median?.tokensPerPercent.total ?? 'not enough data'}, trend ${summary.trendPercent === null ? (summary.median && !summary.current?.tokensPerPercent ? noRateYetLine : 'not enough data') : `${summary.trendPercent >= 0 ? '+' : ''}${summary.trendPercent.toFixed(1)}%`}`);
 
 export function formatRateTable(result: RateDocument): string {
   const lines = ['Vendor  Window  Week      Model       Tokens/%  API micro-USD/%  State'];

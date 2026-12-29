@@ -87,9 +87,10 @@ test('a file scanned whole after its move, that then grows, loses the total stor
 
 for (const oldNameFirst of [true, false]) {
   test(`a re-parse by a later reader leaves the total out, the ${oldNameFirst ? 'old' : 'new'} name read first`, async () => {
-    await withHome(async ({ file, dayFolder, store, scan }) => {
-      const moved = Array.from({ length: 28 }, (_, index) => dayFolder(String(index + 1).padStart(2, '0')))
-        .find((target) => (hashValue(file) < hashValue(target)) === oldNameFirst);
+    await withHome(async ({ dayFolder, store, scan }) => {
+      // A re-parse reads the files in the order of their hashed paths.
+      const [low, high] = [dayFolder('01'), dayFolder('02')].sort((left, right) => hashValue(left) < hashValue(right) ? -1 : 1);
+      const [file, moved] = oldNameFirst ? [low!, high!] : [high!, low!];
       assert.ok(moved);
       await writeSession(file, lines.slice(0, 4));
       await scan();

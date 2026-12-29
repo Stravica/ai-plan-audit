@@ -202,7 +202,7 @@ export function unpricedUsage(rows: readonly ReportRow[]): UnpricedUsage[] {
 }
 
 // The line that names a model whose usage the costs leave out.
-export const unpricedLine = ({ model, tokens }: UnpricedUsage): string => 'Usage without a price, excluded from costs marked +: {model} ({tokens} tokens).'
+export const unpricedLine = ({ model, tokens }: UnpricedUsage): string => 'Usage without a price: {model} ({tokens} tokens), excluded from costs marked +. The price is missing for the model or the service tier used.'
   .replace('{model}', () => model).replace('{tokens}', tokens.toLocaleString('en-US'));
 
 function finishAccumulator(value: RowAccumulator): ReportRow {

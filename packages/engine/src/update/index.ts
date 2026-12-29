@@ -4,9 +4,9 @@ import path from 'node:path';
 import { systemClock, type Clock } from '../clock.js';
 import { resolveOwnFolders } from '../platform/index.js';
 import { recordsFromEvent, CLAUDE_READER_VERSION } from '../readers/claude/schema.js';
-import { removeCountedTotal, totalRecordId } from '../readers/codex/read.js';
 import { CODEX_READER_VERSION } from '../readers/codex/schema.js';
 import { recordsOfStoredFile } from '../readers/codex/stored.js';
+import { placeTotal, removeCountedTotal, SessionCopies, settleTotals, totalChanged, totalRecordId, type TotalChanges } from '../readers/codex/totals.js';
 import {
   CURSOR_READER_VERSION,
   parseCursorLine,
@@ -397,10 +397,21 @@ export async function reparseRawEvents(store: Store, readerVersions: AdapterMani
   await store.transaction(async () => {
     let codexSourceFile: string | undefined;
     let codexRecords: ReadonlyMap<number, StoreRecord> = new Map();
-    // A file that moved is stored under both names, and only one of them can hold the record of the same response. The
-    // running totals such a record counts are no rows, whichever name comes first.
-    const countedTotals = new Set<string>();
-    const addedCodex = new Set<string>();
+    // Running totals' rows: the ones added here, and the ones that were there before, as they were.
+    const addedTotals = new Set<string>();
+    const changedTotals = new Map<string, StoreRecord>();
+    const replacedTotals = new Set<string>();
+    const met = new Set<string>();
+    // By file, the lines of running totals converted here.
+    const convertedTotals = new Map<string, number[]>();
+    const change = (row: StoreRecord): void => { if (!addedTotals.has(row.id) && !changedTotals.has(row.id)) changedTotals.set(row.id, row); };
+    const changes: TotalChanges = {
+      freed: new Map(), left: new Map(),
+      adding: (id) => { if (!changedTotals.has(id)) { addedTotals.add(id); result.recordsAdded += 1; } },
+      moving: change,
+      removing: (row) => { change(row); if (addedTotals.delete(row.id)) result.recordsAdded -= 1; },
+      meeting: (one, other) => { met.add(one).add(other); },
+    };
     for (const event of eligibleRawEvents(store, eligible)) {
       result.attempted += 1;
       const readerVersion = targetVersion(event.vendor, readerVersions) as string;
@@ -409,18 +420,23 @@ export async function reparseRawEvents(store: Store, readerVersions: AdapterMani
         codexSourceFile = event.sourceFile;
         const stored = recordsOfStoredFile(store, event.sourceFile);
         codexRecords = stored.records;
-        if (stored.counted) {
-          countedTotals.add(totalRecordId(stored.counted.total));
-          const gone = removeCountedTotal(store, event.sourceFile, stored.counted.total, stored.counted.usage);
-          if (gone !== undefined && addedCodex.delete(gone)) { result.recordsAdded -= 1; result.eventsConverted -= 1; }
+        convertedTotals.set(event.sourceFile, []);
+        if (stored.replaced) {
+          removeCountedTotal(store, event.sourceFile, stored.replaced, changes);
+          replacedTotals.add(totalRecordId(stored.replaced));
         }
       }
-      const records = recordsFromRawEvent(event, readerVersion, store.machineId,
-        codexRecords, cursorLineParser).filter((record) => !countedTotals.has(record.id));
+      const records = recordsFromRawEvent(event, readerVersion, store.machineId, codexRecords, cursorLineParser);
       if (records.length === 0) continue;
+      if (event.vendor === 'codex' && event.eventKind === 'event_msg/token_count') {
+        for (const record of records) placeTotal(store, record, changes);
+        store.insertRawEvent({ ...event, readerVersion, becameRecord: true });
+        convertedTotals.get(event.sourceFile)?.push(event.sourceOffset);
+        continue;
+      }
       for (const record of records) {
         const outcome = store.upsertRecord(record);
-        if (outcome === 'added') { result.recordsAdded += 1; if (event.vendor === 'codex') addedCodex.add(record.id); }
+        if (outcome === 'added') result.recordsAdded += 1;
         if (outcome === 'updated') result.recordsUpdated += 1;
       }
       result.eventsConverted += 1;
@@ -430,6 +446,22 @@ export async function reparseRawEvents(store: Store, readerVersions: AdapterMani
       } else {
         store.insertRawEvent({ ...event, readerVersion, becameRecord: true });
       }
+    }
+    // A total can be covered by a file with no event of its own left to re-parse. The list of copies is a scan's to write.
+    if (convertedTotals.size > 0) {
+      const copies = SessionCopies.stored(store) ?? SessionCopies.ofStore(store);
+      copies.include(store, met);
+      settleTotals(store, copies, convertedTotals.keys(), new Map(), changes);
+    }
+    for (const [sourceFile, offsets] of convertedTotals) {
+      for (const offset of offsets) {
+        result.eventsConverted += store.database.get<{ becameRecord: number }>(
+          "SELECT becameRecord FROM rawEvents WHERE vendor = 'codex' AND sourceFile = ? AND sourceOffset = ?", [sourceFile, offset])?.becameRecord ?? 0;
+      }
+    }
+    for (const [id, before] of changedTotals) {
+      const now = store.database.get<StoreRecord>('SELECT * FROM records WHERE id = ?', [id]);
+      if (now ? totalChanged(before, now) : !replacedTotals.has(id)) result.recordsUpdated += 1;
     }
   });
   result.remaining = result.attempted - result.eventsConverted;

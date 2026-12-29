@@ -1,6 +1,6 @@
 // The words that a person reads in the output of issues 1 to 59, as they were settled before the build. {name} is a value.
 export const words = {
-  reportUnpriced: 'Usage without a price, excluded from costs marked +: {model} ({tokens} tokens).',
+  reportUnpriced: 'Usage without a price: {model} ({tokens} tokens), excluded from costs marked +. The price is missing for the model or the service tier used.',
   fallbackDriver: 'the main SQLite driver is unavailable, so the WASM SQLite fallback is in use. It refuses stores larger than 64 MiB',
   unknownKinds: 'unknown event kinds kept: {kinds}. Your totals may be low if these events contain usage',
   scanUnknown: '{vendor}: unknown events kept: {count}. Run aiplanaudit doctor to see their kinds and counts.',

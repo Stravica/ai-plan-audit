@@ -1,6 +1,6 @@
 # Release checklist
 
-The release steps that are run by hand on a Mac before a release, because CI does not run them: every CI job pins Node 22, `pnpm test:memory` runs only in the Ubuntu and macOS jobs, and a heavy real home is only on a person's Mac.
+The release steps that are run by hand on a Mac before a release, because CI does not run them: `main` push jobs use Node 22, `pnpm test:memory` runs only in the Ubuntu and macOS jobs, and a heavy real home is only on a person's Mac.
 
 If any step is red, stop the release and report it. Do not adjust a bound on the Mac.
 
@@ -27,7 +27,7 @@ This is by hand because the synthetic fixture in `pnpm test:memory` does not sho
 
 ## 2. `pnpm test:memory` on that Mac under Node 24 and Node 22
 
-On the same Mac, at the release commit, run `pnpm test:memory` five times under Node 24 and five times under Node 22, one built tree per Node (`CI=true pnpm install --frozen-lockfile` and `node scripts/build.mjs` under that Node). For each run, record the `memory probe: whole scan` line: the fresh and repeat whole-scan gap against its 50 MiB bound, and the fresh and repeat whole-scan peak against its 225 MiB bound (`WHOLE_SCAN_GAP_MIB` and `WHOLE_SCAN_PEAK_MIB` in `scripts/test-export-memory.mjs`). Every run must pass.
+On the same Mac, at the release commit, run `pnpm test:memory` five times under Node 24 and five times under Node 22, one built tree per Node (`CI=true pnpm install --frozen-lockfile` and `node scripts/build.mjs` under that Node). For each run, record the `memory probe: whole scan` line: the fresh and repeat whole-scan gap against its 50 MiB bound, and the fresh and repeat whole-scan peak against its 180 MiB bound (`WHOLE_SCAN_GAP_MIB` and `WHOLE_SCAN_PEAK_MIB` in `scripts/test-export-memory.mjs`). Every run must pass. Node 26 on macOS is not tested by hand; the public repository's install matrix installs the tool there.
 
 This is by hand because CI runs `test:memory` on Node 22 only, and on that Mac the Node 24 gap has the least room under its bound: about 33 MiB against 50.
 

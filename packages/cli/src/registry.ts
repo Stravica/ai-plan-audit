@@ -232,7 +232,7 @@ export const verbRegistry: VerbDefinition[] = [
     name: 'receipt', command: ['receipt'], summary: 'reprint any saved receipt or reproduce a report receipt',
     forms: ['aiplanaudit receipt <id> [--json] [--quiet] [--no-scan] [--store <dir>]', 'aiplanaudit receipt --for [--by <group>] [--json] [--quiet] [--no-scan] [--since <when>] [--until <when>] [--vendor <v>] [--account <a>] [--machine <m>] [--model <m>] [--tz <zone>] [--store <dir>]'],
     flags: [...reporting.filter((flag) => flag !== csv && flag !== ndjson), { name: '--for', description: 'recompute a report and its receipt' }, { name: '--by', value: '<group>', description: 'day, week, month, model, session or project' }],
-    notes: ['Receipts are read from the local store and never scan vendor files.', 'The --for form uses the same report filters and deterministic receipt id.', 'Saved receipts keep and reprint the rows from quota and drift, and the summaries from rate. Receipts saved by older versions still print without figures.'],
+    notes: ['Receipts are read from the local store and never scan vendor files.', 'The --for form uses the same report filters and deterministic receipt id.', 'Use receipt <id> to print a saved receipt, or receipt --for to make a new report receipt. Combining them causes an error and prints no receipt.', 'Saved receipts keep and reprint the rows from quota and drift, and the summaries from rate. A quota, rate or drift receipt saved without figures by an older version prints without them until that receipt is made again with figures.'],
     examples: ['aiplanaudit receipt r-example', 'aiplanaudit receipt --for --by day --no-scan'],
   },
   {

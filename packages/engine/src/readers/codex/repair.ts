@@ -66,7 +66,7 @@ function walkFile(store: Store, sourceFile: string, wrong: ReadonlyMap<number, W
     if (event.eventKind === 'token_usage_record') {
       const line = lineOf(asObject(envelope.usage) ?? {});
       const figures = usageFigures(line.usage);
-      if (!walk.first) {
+      if (!walk.first && iso(envelope.timestamp) !== undefined) {
         const pair = state.turnTotal;
         walk.first = { line, pairOffset: pair?.last && usageFigures(pair.last) === figures ? pair.offset : undefined };
       }
@@ -76,7 +76,7 @@ function walkFile(store: Store, sourceFile: string, wrong: ReadonlyMap<number, W
     }
     const total = event.eventKind === 'event_msg/token_count' ? asObject(envelope.totalUsage) : undefined;
     if (total) {
-      const taken = takeRunningTotal(state, total, asObject(envelope.lastUsage), event.sourceOffset);
+      const taken = takeRunningTotal(state, total, asObject(envelope.lastUsage), event.sourceOffset, envelope.timestamp);
       const usage = taken?.usage;
       const line = lineOf(usage ?? {}, taken?.key);
       if (usage) origin = line;

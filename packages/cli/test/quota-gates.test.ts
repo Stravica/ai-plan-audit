@@ -226,6 +226,30 @@ test('QF11: a gate without --vendor, a bad value and a vendor that has no such t
   });
 });
 
+// The program that reads the output has gone: its end of the pipe is closed before the command has started to write.
+test('C6: a quota check that fails keeps its exit code and its reason when its reader has closed the pipe', async () => {
+  await withHome(async (home) => {
+    await seed(home, { usedPercent: 80, observedAt: at(-hour) });
+    const seen: Array<[gate: string, status: number | null, signal: string | null, stderr: string]> = [];
+    const expected: typeof seen = [];
+    for (const [gate, reason] of [
+      [['--fail-over', '80'], said('BW-06.d', { vendor: 'Claude', window: '7d', scope: 'all-models', percent: 80, limit: 80 })],
+      [['--fail-on', 'critical'], said('BW-06.f', { window: '7d', scope: 'all-models' })],
+    ] as const) {
+      const args = ['quota', '--no-scan', '--vendor', 'claude', ...gate];
+      const read = await home.run(args);
+      assert.deepEqual([read.status, read.signal, read.stderr], [2, null, `${reason}\n`], `${gate[0]}, with a reader`);
+      assert.match(read.stdout, /^Vendor/, `${gate[0]}, with a reader`);
+      const unread = await home.run(args, { onStart: (child) => { child.stdout?.destroy(); } });
+      assert.equal(unread.stdout, '', `${gate[0]}: the output was read`);
+      expected.push([gate[0], read.status, read.signal, read.stderr]);
+      seen.push([gate[0], unread.status, unread.signal, unread.stderr]);
+    }
+    // The reason alone on standard error: no stack trace and no word about the reader.
+    assert.deepEqual(seen, expected);
+  });
+});
+
 const receiptCount = (home: Home): Promise<number> => home.open((store) => store.database.all('SELECT id FROM receipts').length);
 
 for (const verb of ['quota', 'report', 'rate', 'drift']) {

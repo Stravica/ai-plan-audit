@@ -316,7 +316,8 @@ Notes:
 
 - Receipts are read from the local store and never scan vendor files.
 - The --for form uses the same report filters and deterministic receipt id.
-- Saved receipts keep and reprint the rows from quota and drift, and the summaries from rate. Receipts saved by older versions still print without figures.
+- Use receipt <id> to print a saved receipt, or receipt --for to make a new report receipt. Combining them causes an error and prints no receipt.
+- Saved receipts keep and reprint the rows from quota and drift, and the summaries from rate. A quota, rate or drift receipt saved without figures by an older version prints without them until that receipt is made again with figures.
 
 Examples:
 
@@ -466,7 +467,7 @@ Examples:
 
 Run `aiplanaudit quota --fetch` to start your installed Claude Code once. Claude Code makes its own call to Anthropic with its own login, as when you type `/usage`. If your Claude Code supports `/usage`, no model runs and no tokens are used. AI Plan Audit keeps each limit's kind, percentage used, reset time, scope and severity, plus the call time. Scope can be a model name. The rest of the report is dropped in memory. The command then prints `quota` as usual. Claude Code runs in the empty `claude-usage` folder inside AI Plan Audit's default data folder. `--store` and `AIPLANAUDIT_HOME` do not change this working folder.
 
-Only `quota --fetch` starts Claude Code. AI Plan Audit never reads Claude Code's login.
+Only `quota --fetch` starts Claude Code. AI Plan Audit never reads Claude Code's login. Telemetry never sends readings from `quota --fetch`.
 
 Your own hooks and add-ons are off during this call. Hooks and add-ons managed by your organisation can still run. Claude Code may update its own files, as on any start.
 

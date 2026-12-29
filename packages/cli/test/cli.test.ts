@@ -525,7 +525,8 @@ test('a newer store is refused before report or statusline can write', async () 
     const report = run(['report', '--by', 'day', '--no-scan'], storeFolder, claudeHome, codexHome);
     assert.equal(report.status, 3);
     assert.equal(report.stdout, '');
-    assert.match(report.stderr, /^aiplanaudit: store schema 8 is newer than binary schema 7\n$/);
+    assert.match(report.stderr, /^aiplanaudit: \S[^\n]*\n$/);
+    assert.doesNotMatch(report.stderr, /binary schema/);
     const database = await (await import('../../engine/src/store/database.js')).openDatabase({
       file: path.join(storeFolder, 'store.db'), readonly: true,
     });

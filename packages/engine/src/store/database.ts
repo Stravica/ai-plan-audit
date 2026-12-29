@@ -33,6 +33,8 @@ export interface Database {
   get<T extends object>(sql: string, params?: SqlValue[]): T | undefined;
   all<T extends object>(sql: string, params?: SqlValue[]): T[];
   iterate<T extends object>(sql: string, params?: SqlValue[]): IterableIterator<T>;
+  // Drops what is not in the file yet, so that close does not write it.
+  discard(): void;
   close(): Promise<void>;
 }
 
@@ -131,6 +133,9 @@ class NativeDatabase implements Database {
     for (const row of this.database.prepare(sql).iterate(...params)) yield row as T;
   }
 
+  // The driver writes the file itself: what a rolled back transaction held is gone.
+  discard(): void { this.dirty = false; }
+
   async close(): Promise<void> {
     this.statements.clear();
     if (this.database.open) this.database.close();
@@ -227,6 +232,8 @@ class WasmDatabase implements Database {
       statement.free();
     }
   }
+
+  discard(): void { this.dirty = false; }
 
   async close(): Promise<void> {
     this.persist();

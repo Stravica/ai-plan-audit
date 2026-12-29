@@ -6,7 +6,7 @@ import { openDatabase, type Database, type SqlValue } from './database.js';
 import { availableDriver } from './database.js';
 import { sweepVendorCopies } from './copies.js';
 import { acquireStoreLock } from './lock.js';
-import { LATEST_SCHEMA_VERSION, migrate } from './migrations.js';
+import { LATEST_SCHEMA_VERSION, migrate, NewerStoreError } from './migrations.js';
 
 export { COPY_FAILURE_TEST_VARIABLE, CopyFolderBlockedError, CopyFolderUnwritableError, CopySpaceError, DataFolderCopyError, VENDOR_COPIES_FOLDER, UNTIMED_RUN_LIMIT_MS, VENDOR_COPY_RUN_MARKER, inspectVendorCopies, setVendorCopyNoticeListener, sweepVendorCopies, vendorCopiesFolder, vendorCopyRunLive, vendorCopyRunMarkerText } from './copies.js';
 export { LOCK_STALE_MS, LOCK_WAIT_MS, acquireStoreLock, inspectLockState, type LockState } from './lock.js';
@@ -263,6 +263,20 @@ export function recordContent(record: StoreRecord): string {
     .map((column) => [column, record[column]])));
 }
 
+// The field that holds the figures of a receipt that can lack them: 0.1.0 saved these three kinds without.
+const receiptFigures: Readonly<Record<string, string>> = { quota: 'rows', rate: 'summaries', drift: 'rows' };
+
+// The saved body with the figures of the same receipt made again, or undefined where nothing is missing from it.
+function withFigures(saved: string, made: string): string | undefined {
+  const read = (body: string): Record<string, unknown> => {
+    try { return Object(JSON.parse(body)) as Record<string, unknown>; } catch { return {}; }
+  };
+  const [before, now] = [read(saved), read(made)];
+  const field = typeof before.kind === 'string' && before.kind === now.kind && Object.hasOwn(receiptFigures, before.kind) ? receiptFigures[before.kind] : undefined;
+  if (field === undefined || Object.hasOwn(before, field) || now[field] === undefined) return undefined;
+  return JSON.stringify({ ...before, [field]: now[field] });
+}
+
 function recordValues(record: StoreRecord): SqlValue[] {
   return recordColumns.map((column) => record[column] ?? null);
 }
@@ -317,7 +331,7 @@ const storedSchemaVersion = (database: Database): number => {
 
 function refuseNewerSchema(schemaVersion: number): void {
   if (schemaVersion > LATEST_SCHEMA_VERSION) {
-    throw new Error(`store schema ${schemaVersion} is newer than binary schema ${LATEST_SCHEMA_VERSION}`);
+    throw new NewerStoreError(schemaVersion);
   }
 }
 
@@ -577,8 +591,11 @@ export async function openStore(options: OpenStoreOptions = {}): Promise<Store> 
       receipt(id) { return active.get<StoredReceipt>('SELECT id, inputsHash, body, createdAt FROM receipts WHERE id = ?', [id]); },
       putReceipt(receipt) {
         if (readonly) throw new Error('store is read-only');
-        active.run('INSERT OR IGNORE INTO receipts(id, inputsHash, body, createdAt) VALUES (?, ?, ?, ?)',
-          [receipt.id, receipt.inputsHash, receipt.body, receipt.createdAt]);
+        if (active.run('INSERT OR IGNORE INTO receipts(id, inputsHash, body, createdAt) VALUES (?, ?, ?, ?)',
+          [receipt.id, receipt.inputsHash, receipt.body, receipt.createdAt]).changes > 0) return;
+        const saved = active.get<{ body: string }>('SELECT body FROM receipts WHERE id = ?', [receipt.id]);
+        const filled = saved && withFigures(saved.body, receipt.body);
+        if (filled) active.run('UPDATE receipts SET body = ? WHERE id = ?', [filled, receipt.id]);
       },
       async transaction<T>(work: () => Promise<T>): Promise<T> {
         if (readonly) throw new Error('store is read-only');

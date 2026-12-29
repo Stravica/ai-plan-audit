@@ -9,6 +9,7 @@ The Claude Code statusline hook keeps only reported rate-limit percentages and r
 AI Plan Audit reads Codex session logs, including archived and compressed files.
 It keeps usage figures and related details from those logs.
 Where Codex's log database exists, AI Plan Audit copies it whole on your machine for reading and tries to remove the copy afterwards.
+Codex can copy a session's running totals into its fork's log; the tool counts each response once, whichever file it reads first.
 
 Cursor token counts come from its local logs and are not billed figures.
 A Cursor usage export can add billed figures for the period it covers.

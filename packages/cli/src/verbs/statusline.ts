@@ -77,10 +77,10 @@ export async function runStatuslineHook(storeOverride?: string): Promise<number>
     process.stdin.once('end', () => { endChildInput(); resolve(); });
     process.stdin.once('error', () => { endChildInput(); resolve(); });
   });
+  // The chained command's end does not end the read: it can end without reading, and before the input is here.
   const first = await Promise.race([
-    inputEnded.then(() => ({ kind: 'input' as const })),
-    childOutcome?.then((outcome) => ({ kind: 'child' as const, outcome })) ?? new Promise<never>(() => undefined),
-    pause(INPUT_BUDGET_MS).then(() => ({ kind: 'budget' as const })),
+    inputEnded.then(() => 'input' as const),
+    pause(INPUT_BUDGET_MS).then(() => 'budget' as const),
   ]);
   const removeListeners = (): void => {
     process.stdin.off('data', onData);
@@ -89,16 +89,12 @@ export async function runStatuslineHook(storeOverride?: string): Promise<number>
     process.off('SIGINT', interrupt);
     if (process.platform !== 'win32') process.off('SIGHUP', hangup);
   };
-  if (first.kind === 'child' && !interrupted) {
-    endChildInput();
-    removeListeners();
-    return first.outcome.code ?? signalExitCode(first.outcome.signal);
-  }
-  if (first.kind === 'budget' && !interrupted) {
+  if (first === 'budget' && !interrupted) {
     endChildInput();
     finishInput?.();
+    await countCaptureFailure(storeOverride, 'budgetExceeded').catch(() => undefined);
   }
-  if (!interrupted && first.kind === 'input') await captureStatuslineBytes(Buffer.concat(chunks), storeOverride).catch(() => undefined);
+  if (!interrupted && first === 'input') await captureStatuslineBytes(Buffer.concat(chunks), storeOverride).catch(() => undefined);
   if (!child) {
     removeListeners();
     return interrupted ? signalExitCode(interrupted) : 0;

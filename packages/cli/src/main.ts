@@ -27,7 +27,24 @@ import { constants as osConstants } from 'node:os';
 import { setVendorCopyNoticeListener, WasmStoreTooLargeError, WasmStoreWalError } from '../../engine/src/store/index.js';
 import { firstRunNoticeShown, maybeSendDailyTelemetry, telemetryValueUnknown } from '../../engine/src/telemetry/index.js';
 
-const print = (value: string): void => { process.stdout.write(`${value}\n`); };
+// Set once stdout has failed: stdout's error then fires only once, and its later drain, close and error never do.
+let stdoutFailed = false;
+// What stopped the output, where it is not that its reader has gone.
+let outputFailure: Error | undefined;
+let outputWatched = false;
+
+// The program that reads the output has ended, which is no fault of the command: it goes on, prints no more, and says nothing.
+const readerGone = (error: unknown): boolean => ['EPIPE', 'ENOTCONN'].includes((error as NodeJS.ErrnoException).code ?? '');
+
+// Every command's output fails here, once, whichever write it was.
+function watchOutput(): void {
+  if (outputWatched) return;
+  outputWatched = true;
+  process.stdout.on('error', (error) => { stdoutFailed = true; if (!readerGone(error)) outputFailure ??= error; });
+  process.stderr.on('error', (error) => { if (!readerGone(error)) outputFailure ??= error; });
+}
+
+const print = (value: string): void => { if (!stdoutFailed) process.stdout.write(`${value}\n`); };
 const warn = (value: string): void => { process.stderr.write(`${value}\n`); };
 
 const telemetryValueLine = 'Unrecognised AIPLANAUDIT_TELEMETRY value: nothing is sent this run, and the saved telemetry setting is now off. Use off to keep it off; to turn it on, set AIPLANAUDIT_TELEMETRY=on, then run aiplanaudit telemetry on.';
@@ -50,9 +67,6 @@ const listenForVendorCopyNotices = (): void => {
 };
 
 const outputError = (error: unknown): Error => error instanceof Error ? error : new Error('stdout write failed');
-
-// Set once stdout has failed: stdout's error then fires only once, and its later drain, close and error never do.
-let stdoutFailed = false;
 
 const writeStdout = async (work: (write: (value: string) => Promise<void>) => Promise<void>): Promise<void> => {
   let failure: Error | undefined;
@@ -105,15 +119,11 @@ const writeStdout = async (work: (write: (value: string) => Promise<void>) => Pr
   }
 };
 
-// Resolves once stdout has taken every queued byte, or can take no more.
-const stdoutWritten = (): Promise<void> => new Promise<void>((resolve) => {
-  if (!process.stdout.writableNeedDrain || stdoutFailed) { resolve(); return; }
-  const done = (): void => {
-    process.stdout.off('drain', done); process.stdout.off('close', done); process.stdout.off('error', done);
-    resolve();
-  };
-  process.stdout.on('drain', done); process.stdout.on('close', done); process.stdout.on('error', done);
-});
+// Resolves once stdout has taken every queued byte, or can take no more. A failed write is known by then.
+const stdoutWritten = async (): Promise<void> => {
+  if (!stdoutFailed && process.stdout.writableLength > 0) await new Promise<void>((resolve) => { process.stdout.write('', () => resolve()); });
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
+};
 
 interface AfterCommand {
   command?: ParsedCommand;
@@ -125,11 +135,16 @@ interface AfterCommand {
 // The daily telemetry send, then the daily update check, run after the command: its output is written and its exit
 // code is fixed first. Neither prints a failure or changes the exit code.
 export async function runCli(args: string[]): Promise<number> {
+  watchOutput();
   const after: AfterCommand = {};
-  const code = await runCommand(args, after);
+  let code = await runCommand(args, after);
+  await stdoutWritten();
+  if (outputFailure) {
+    warn(`aiplanaudit: ${outputFailure.message}`);
+    code = 3;
+  }
   if (after.command) {
     try {
-      await stdoutWritten();
       if (telemetryValueUnknown()) warn(telemetryValueLine);
       await maybeSendDailyTelemetry({ ...(after.command.store ? { storeOverride: after.command.store } : {}),
         cliVersion: await packageVersion(), noticeShownBefore: after.noticeShownBefore ?? false });
@@ -138,7 +153,6 @@ export async function runCli(args: string[]): Promise<number> {
   // The run that shows the first-run notice, and any run before it was ever shown, makes no update request.
   if (after.dailyCommand && after.dailyNoticeShownBefore) {
     try {
-      await stdoutWritten();
       const daily = await maybeRunDailyUpdateCheck({ ...(after.dailyCommand.store ? { storeOverride: after.dailyCommand.store } : {}),
         currentVersion: await packageVersion(), enabled: FEED_CHECK_ENABLED, environment: process.env });
       if (daily.status === 'newer' && daily.newerVersion) warn(formatNewerVersionNotice(daily.newerVersion));
@@ -385,7 +399,7 @@ async function runCommand(args: string[], telemetry: AfterCommand): Promise<numb
         });
         return 0;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EPIPE') return 0;
+        if (stdoutFailed) return 0;
         throw error;
       }
     }

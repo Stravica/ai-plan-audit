@@ -2,6 +2,27 @@ import type { Database } from './database.js';
 
 export const LATEST_SCHEMA_VERSION = 7;
 
+// A store that a newer version made or upgraded.
+export class NewerStoreError extends Error {
+  constructor(store: number) {
+    super(`Cannot open store made or upgraded by a newer AI Plan Audit version (format ${store}, this version's maximum ${LATEST_SCHEMA_VERSION}); update with npm install -g aiplanaudit.`);
+    this.name = 'NewerStoreError';
+  }
+}
+
+export class StoreUpgradeDiskFullError extends Error {
+  constructor() {
+    super('Disk full: the store could not be upgraded and is unchanged; free some disk space and run the command again.');
+    this.name = 'StoreUpgradeDiskFullError';
+  }
+}
+
+// The database's own full error, by either driver, or the system's.
+function diskFull(error: unknown): boolean {
+  const { code, message } = error instanceof Error ? error as NodeJS.ErrnoException : { code: undefined, message: '' };
+  return code === 'SQLITE_FULL' || code === 'ENOSPC' || message.includes('database or disk is full');
+}
+
 interface Migration {
   version: number;
   sql: string;
@@ -204,18 +225,20 @@ const migrations: Migration[] = [
 ];
 
 export function migrate(database: Database): number {
+  let from = 0;
   try {
     const current = Number(database.get<{ value: string }>("SELECT value FROM meta WHERE key = 'schemaVersion'")?.value ?? 0);
     if (current === LATEST_SCHEMA_VERSION) return current;
-    if (current > LATEST_SCHEMA_VERSION) throw new Error(`store schema ${current} is newer than binary schema ${LATEST_SCHEMA_VERSION}`);
+    if (current > LATEST_SCHEMA_VERSION) throw new NewerStoreError(current);
   } catch (error) {
-    if (error instanceof Error && error.message.includes('newer than binary')) throw error;
+    if (error instanceof NewerStoreError) throw error;
   }
   database.exec('BEGIN');
   try {
     database.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     const current = Number(database.get<{ value: string }>("SELECT value FROM meta WHERE key = 'schemaVersion'")?.value ?? 0);
-    if (current > LATEST_SCHEMA_VERSION) throw new Error(`store schema ${current} is newer than binary schema ${LATEST_SCHEMA_VERSION}`);
+    if (current > LATEST_SCHEMA_VERSION) throw new NewerStoreError(current);
+    from = current;
     for (const migration of migrations) {
       if (migration.version <= current) continue;
       database.exec(migration.sql);
@@ -224,8 +247,10 @@ export function migrate(database: Database): number {
     }
     database.exec('COMMIT');
   } catch (error) {
-    database.exec('ROLLBACK');
-    throw error;
+    // A full disk can have ended the transaction already, and the fallback driver has ended it before it writes the file.
+    try { database.exec('ROLLBACK'); } catch { /* there is no transaction left to undo */ }
+    database.discard();
+    throw from > 0 && diskFull(error) ? new StoreUpgradeDiskFullError() : error;
   }
   return LATEST_SCHEMA_VERSION;
 }
